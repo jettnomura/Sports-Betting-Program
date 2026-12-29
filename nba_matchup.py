@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import line_checker
+from line_check import line_checker, without_teammates
 
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
 SEASON = TODAY.year + (TODAY.month >= 9)  # 2027 means 2026-27
@@ -459,7 +459,7 @@ def player_page(box, pid):
                        key=f"opp_{pid}")
     if opp is None:
         return
-    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line"])
+    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line", "Without teammates"])
     table = allowed(cur)
     rank = ranks(table, pos)
     with tabs[0]:
@@ -487,6 +487,9 @@ def player_page(box, pid):
             st.info("No comparable players have faced this team yet.")
         else:
             show(comps)
+    with tabs[8]:
+        without_teammates(box, pid, team, SEASON, PROP_STATS,
+                          ("athlete_id", "athlete_display_name", "team_abbreviation", "game_id"), pid)
     with tabs[7]:
         line_checker(mine, PROP_STATS, SEASON, opp, "opponent_team_abbreviation", ["season", "game_date"], pid)
     with tabs[6]:

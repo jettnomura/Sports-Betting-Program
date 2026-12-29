@@ -37,3 +37,47 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
     recent["Result"] = recent[stat].map(lambda v: "✅ Over" if v > line else "❌ Under" if v < line else "Push")
     st.dataframe(recent, hide_index=True, width="stretch")
     st.caption("Past results only. Games the player missed are not counted.")
+
+
+def without_teammates(everyone, pid, team, season, stats, cols, key):
+    """Averages in games where the chosen teammates did not play.
+
+    cols: names of the player id, player name, team and game columns in `everyone`.
+    """
+    id_col, name_col, team_col, game_col = cols
+    since = st.slider("Include seasons from", 2016, season, season, key=f"wo_since_{key}")
+    squad = everyone[(everyone[team_col] == team) & (everyone["season"] >= since)]
+    mine = squad[squad[id_col] == pid]
+    if mine.empty:
+        st.info("No games for this player with his current team in these seasons.")
+        return
+
+    others = squad[squad[id_col] != pid]
+    names = others.drop_duplicates(id_col, keep="last").set_index(id_col)[name_col].to_dict()
+    played = others.groupby(id_col).size()
+    picked = st.multiselect("Teammates who are inactive", sorted(names, key=lambda i: -played[i]),
+                            format_func=names.get, key=f"wo_{key}")
+    if not picked:
+        st.info("Choose one or more teammates.")
+        return
+
+    # Only count seasons in which every chosen teammate played for this team
+    for mate in picked:
+        mine = mine[mine["season"].isin(others.loc[others[id_col] == mate, "season"])]
+    active = others[others[id_col].isin(picked)]
+    someone_played = pd.MultiIndex.from_frame(mine[["season", game_col]]).isin(
+        pd.MultiIndex.from_frame(active[["season", game_col]]))
+
+    rows = []
+    for label, games in [("All selected out", mine[~someone_played]),
+                         ("At least one played", mine[someone_played]), ("All games", mine)]:
+        row = {"Sample": label, "Games": len(games)}
+        for stat, parts in stats.items():
+            if set(parts) <= set(mine.columns) and mine[parts].fillna(0).to_numpy().any():
+                row[stat] = round(games[parts].fillna(0).sum(axis=1).mean(), 1) if len(games) else None
+        rows.append(row)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    if not (~someone_played).any():
+        st.info("The player has no games with all of those teammates out.")
+    st.caption("A teammate counts as out if he has no box score for that game. "
+               "After a mid-season trade, games before he arrived also count as out.")

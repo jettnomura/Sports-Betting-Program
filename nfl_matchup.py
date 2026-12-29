@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import line_checker
+from line_check import line_checker, without_teammates
 
 os.environ["NFLREADPY_CACHE"] = "off"
 import nflreadpy as nfl
@@ -572,7 +572,10 @@ def main():
             st.warning(f"On this week's injury report: {status} ({row['report_primary_injury']})")
     except Exception:
         pass  # the Injuries tab shows the error
-    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news", "Prop line"])
+    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news", "Prop line", "Without teammates"])
+    with tabs[7]:
+        without_teammates(stats, pid, team, SEASON, PROP_STATS,
+                          ("player_id", "player_display_name", "team", "week"), pid)
     with tabs[6]:
         ordered = dict(sorted(PROP_STATS.items(), key=lambda item: item[0] != FIRST_STAT[group]))
         line_checker(mine, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid)
