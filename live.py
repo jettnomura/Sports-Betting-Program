@@ -79,6 +79,20 @@ def play_feed(summary, sport):
     } for p in reversed(plays)])
 
 
+def box_score(summary):
+    """One table per team (and per stat category in the NFL)."""
+    for side in summary.get("boxscore", {}).get("players", []):
+        st.write(f"**{side['team']['abbreviation']}**")
+        for group in side["statistics"]:
+            labels = group.get("labels") or group.get("names") or []
+            rows = [{"Player": a["athlete"]["displayName"], **dict(zip(labels, a["stats"]))}
+                    for a in group.get("athletes", []) if a.get("stats")]
+            if rows:
+                if group.get("name"):
+                    st.caption(group["name"].title())
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
 @st.fragment(run_every="15s")
 def live(sport):
     try:
@@ -118,12 +132,18 @@ def live(sport):
     except Exception as error:
         st.warning(f"Box score unavailable: {error}")
         return
-    st.write("**Play by play**")
-    if feed.empty:
-        st.info("No plays posted yet.")
-    else:
-        st.info(feed.iloc[0]["Play"])  # most recent play
-        st.dataframe(feed, hide_index=True, width="stretch", height=350)
+    plays_col, box_col = st.columns([3, 2])
+    with plays_col:
+        st.write("**Play by play**")
+        if feed.empty:
+            st.info("No plays posted yet.")
+        else:
+            st.info(feed.iloc[0]["Play"])  # most recent play
+            st.dataframe(feed, hide_index=True, width="stretch", height=600)
+    with box_col:
+        st.write("**Box score**")
+        with st.container(height=690):
+            box_score(summary)
 
     st.write("**Player stats**")
     if not players:
@@ -159,5 +179,6 @@ def live(sport):
         st.info(f"{value:g} so far, {line - value:g} from the line.")
 
 
+st.set_page_config(layout="wide")
 st.title("Live games")
 live(st.radio("Sport", list(SPORTS), horizontal=True))
