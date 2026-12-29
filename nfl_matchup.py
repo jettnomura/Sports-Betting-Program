@@ -152,6 +152,42 @@ def scheme(plays, pid, group, opp):
                "and coordinators or personnel may have changed.")
 
 
+def target_share(plays, pid, team, opp):
+    st.subheader(f"Target share against {opp}'s defensive looks")
+    throws = plays[(plays["pass"] == 1) & plays["receiver_player_id"].notna()]
+    mine = throws[throws["receiver_player_id"] == pid]
+    # Team targets, counted only in games where this player was targeted
+    games = mine[["game_id", "posteam"]].drop_duplicates()
+    pool = throws.merge(games, on=["game_id", "posteam"])
+
+    # Current QB = most throws over the team's last three games this season
+    cur = throws[(throws["season"] == SEASON) & (throws["posteam"] == team)]
+    recent = cur[cur["game_id"].isin(sorted(cur["game_id"].unique())[-3:])]
+    passers = recent["passer_player_id"].dropna()
+    if not passers.empty and st.checkbox("Only throws from the team's current quarterback",
+                                         value=True, key=f"qb_{pid}"):
+        pool = pool[pool["passer_player_id"] == passers.mode().iloc[0]]
+    if pool.empty:
+        st.info("No targets to show. Try unchecking the quarterback box.")
+        return
+
+    st.write(f"Overall target share: {(pool['receiver_player_id'] == pid).mean():.1%}")
+    for dim in ["Coverage", "Man/zone", "Blitz"]:
+        d = plays[(plays["pass"] == 1)].dropna(subset=[dim])
+        d = d[d["season"] == d["season"].max()]
+        usage = d[d["defteam"] == opp][dim].value_counts(normalize=True)  # most used first
+        rows = []
+        for look, rate in usage.items():
+            faced = pool[pool[dim] == look]
+            got = int((faced["receiver_player_id"] == pid).sum())
+            rows.append({dim: look, f"{opp} uses it %": round(rate * 100, 1),
+                         "Player targets": got, "Team targets": len(faced),
+                         "Target share %": round(100 * got / len(faced), 1) if len(faced) else None})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption(f"Coverage and man/zone come from {SEASON - 1}; blitz includes {SEASON}. "
+               "Check the team targets count before trusting a percentage.")
+
+
 def box(frame, group):
     cols = ["season", "week", "season_type", "team", "opponent_team"] + COLS[group]
     if group in OFFENSE:
@@ -234,6 +270,8 @@ def main():
         difficulty(stats, plays, group, opp)
     with tabs[1]:
         scheme(plays, pid, group, opp)
+        if group in ("RB", "WR", "TE"):
+            target_share(plays, pid, team, opp)
 
     with tabs[2]:
         st.subheader(f"3. History vs {opp} (since {HISTORY_START})")
