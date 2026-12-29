@@ -55,7 +55,10 @@ def load_plays():
     plays = pdf(nfl.load_pbp([SEASON - 1, SEASON]).select(keep))
     plays = plays[(plays["pass"] == 1) | (plays["rush"] == 1)]
 
-    ftn = pdf(nfl.load_ftn_charting([SEASON - 1, SEASON]))
+    # Load one season at a time: an unused date column differs in type between seasons
+    ftn_cols = ["nflverse_game_id", "nflverse_play_id", "n_blitzers", "n_defense_box"]
+    ftn = pd.concat([pdf(nfl.load_ftn_charting([year]).select(ftn_cols))
+                     for year in (SEASON - 1, SEASON)], ignore_index=True)
     ftn = ftn.rename(columns={"nflverse_game_id": "game_id", "nflverse_play_id": "play_id"})
     ftn = ftn[["game_id", "play_id", "n_blitzers", "n_defense_box"]]
     # Coverage charting is only released after a season ends
