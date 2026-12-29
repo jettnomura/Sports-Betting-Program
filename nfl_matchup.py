@@ -339,6 +339,17 @@ def defense_ranks(stats, group):
     return allowed.rank(ascending=False, method="min").astype(int)
 
 
+def starting_qbs(sched, roster, status):
+    """Each team's most recent starting QB who is still active and not ruled out or doubtful."""
+    active = set(zip(roster.loc[roster["status"] == "ACT", "gsis_id"], roster.loc[roster["status"] == "ACT", "team"]))
+    starters = {}
+    for g in sched[sched["home_score"].notna()].sort_values("week", ascending=False).itertuples():
+        for team, qb in ((g.home_team, g.home_qb_id), (g.away_team, g.away_qb_id)):
+            if team not in starters and (qb, team) in active and status.get(qb) not in ("Out", "Doubtful"):
+                starters[team] = qb
+    return set(starters.values())
+
+
 def best_matchups(sched, roster, stats):
     week, opponents = upcoming(sched)
     if week is None:
@@ -354,10 +365,13 @@ def best_matchups(sched, roster, stats):
     except Exception:
         status = {}
         st.warning("Injury report unavailable, so injured players may be listed.")
+    starters = starting_qbs(sched, roster, status)
     for col, group in zip(st.tabs(OFFENSE), OFFENSE):
         ranks = defense_ranks(stats, group)
         rows = []
         for r in roster[(roster["position"] == group) & (roster["status"] == "ACT")].itertuples():
+            if group == "QB" and r.gsis_id not in starters:
+                continue
             opp = opponents.get(r.team)
             if opp not in ranks.index or ranks[opp] > cutoff or r.gsis_id not in avg.index:
                 continue
