@@ -10,6 +10,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -225,6 +228,133 @@ def similar(cur, pid, opp):
     return pd.DataFrame(rows)
 
 
+SCHEMES = {"zone_pct": "Zone", "switch_pct": "Switching", "drop_pct": "Drop coverage"}
+
+
+def compare(games, teams, label):
+    """Player averages against a group of teams next to all games."""
+    groups = [(label, games[games["opponent_team_abbreviation"].isin(teams)]), ("All games", games)]
+    show(pd.DataFrame([{"Sample": name, "Games": len(g), **g[list(STATS)].mean().round(1).rename(STATS)}
+                       for name, g in groups]))
+
+
+def style_tab(games, cur, opp):
+    st.subheader(f"Defensive schemes {opp} likes to run")
+    try:
+        schemes = pd.read_csv("nba_schemes.csv").set_index("team")
+    except Exception:
+        schemes = pd.DataFrame(columns=list(SCHEMES))
+    found = False
+    for column, label in SCHEMES.items():
+        values = pd.to_numeric(schemes.get(column), errors="coerce").dropna()
+        if opp not in values.index or len(values) < 9:
+            continue
+        found = True
+        rank = int(values.rank(ascending=False, method="min")[opp])
+        st.write(f"**{label}:** {values[opp]:g}% of the time, #{rank} of {len(values)} teams (1 = most)")
+        alike = (values - values[opp]).abs().drop(opp).sort_values().head(7).index.tolist() + [opp]
+        compare(games, alike, f"Teams with similar {label.lower()} use")
+    if not found:
+        st.info("Fill in nba_schemes.csv for this opponent and at least eight other teams to see scheme splits.")
+
+    st.subheader("Measured tendencies this season")
+    st.caption("Calculated from box scores. Rank 1 = most per game. These describe results, not play calls.")
+    per_game = cur.groupby(["opponent_team_abbreviation", "game_id"])[list(STATS)].sum()
+    allowed_by_team = per_game.groupby("opponent_team_abbreviation").mean()
+    for column, label in [("three_point_field_goals_made", "Allows threes"), ("assists", "Allows assists"),
+                          ("turnovers", "Forces turnovers"), ("rebounds", "Allows rebounds")]:
+        values = allowed_by_team[column]
+        if opp not in values.index:
+            continue
+        rank = int(values.rank(ascending=False, method="min")[opp])
+        st.write(f"**{label}:** {values[opp]:.1f} per game, #{rank} of {len(values)}")
+        alike = (values - values[opp]).abs().drop(opp).sort_values().head(7).index.tolist() + [opp]
+        compare(games, alike, "Similar defenses")
+
+
+ZONES = ["Paint", "Midrange", "3-pointers"]
+
+
+@st.cache_data(ttl=10800, max_entries=3, show_spinner="Loading shot locations...")
+def load_shots(year):
+    cols = ["game_id", "athlete_id_1", "shooting_play", "scoring_play", "type_text", "text",
+            "coordinate_x_raw", "coordinate_y_raw"]
+    raw = fetch(f"{DATA}/espn_nba_pbp/play_by_play_{year}.parquet")
+    s = pd.read_parquet(io.BytesIO(raw), columns=cols)
+    s = s[(s["shooting_play"] == True) & ~s["type_text"].str.contains("Free Throw", na=False)
+          & (s["coordinate_x_raw"].abs() < 100) & (s["coordinate_y_raw"].abs() < 100)].copy()
+    x, y = s["coordinate_x_raw"], s["coordinate_y_raw"]  # feet; hoop is at (25, 0)
+    three = s["text"].str.contains("three point", case=False, na=False)
+    paint = ((x - 25).abs() <= 8) & (y <= 13.75)
+    s["zone"] = np.where(three, "3-pointers", np.where(paint, "Paint", "Midrange"))
+    s["made"] = s["scoring_play"].astype(bool)
+    s["points"] = np.where(s["made"], np.where(three, 3, 2), 0)
+    s["athlete_id"] = s["athlete_id_1"]
+    return s[["game_id", "athlete_id", "coordinate_x_raw", "coordinate_y_raw", "zone", "made", "points"]]
+
+
+def court(ax):
+    line = {"color": "black", "linewidth": 1}
+    for x0, x1, y0, y1 in [(0, 50, -5.25, -5.25), (17, 17, -5.25, 13.75), (33, 33, -5.25, 13.75),
+                           (17, 33, 13.75, 13.75), (3, 3, -5.25, 8.95), (47, 47, -5.25, 8.95)]:
+        ax.plot([x0, x1], [y0, y1], **line)
+    angle = np.linspace(np.radians(22.1), np.radians(157.9), 100)
+    ax.plot(25 + 23.75 * np.cos(angle), 23.75 * np.sin(angle), **line)
+    for cx, cy, r in [(25, 0, 0.75), (25, 13.75, 6)]:
+        ax.add_patch(plt.Circle((cx, cy), r, fill=False, **line))
+    ax.set(xlim=(0, 50), ylim=(-5.25, 35), aspect="equal")
+    ax.axis("off")
+
+
+def shot_chart(box, pid, opp, pos):
+    year = st.selectbox("Shot chart season", list(range(SEASON, FIRST - 1, -1)),
+                        format_func=lambda y: f"{y - 1}-{str(y)[2:]}", key=f"shots_{pid}")
+    try:
+        shots = load_shots(year)
+    except Exception as error:
+        st.warning(f"Shot locations could not be loaded: {error}")
+        return
+    mine = shots[shots["athlete_id"] == pid]
+    if mine.empty:
+        st.info("No shot locations for this player in that season.")
+    else:
+        for col, title, data in zip(st.columns(2), ["Where he shoots", "Where he makes"],
+                                    [mine, mine[mine["made"]]]):
+            fig, ax = plt.subplots(figsize=(5, 4))
+            if not data.empty:
+                hexes = ax.hexbin(data["coordinate_x_raw"], data["coordinate_y_raw"], gridsize=22,
+                                  extent=(0, 50, -5.25, 35), mincnt=1, cmap="YlOrRd", bins="log")
+                fig.colorbar(hexes, ax=ax, shrink=0.7, label="Shots")
+            court(ax)
+            ax.set_title(f"{title} ({len(data)})")
+            col.pyplot(fig)
+            plt.close(fig)
+        g = mine.groupby("zone")["made"]
+        show(pd.DataFrame({"Attempts": g.size(), "Makes": g.sum(), "FG %": (100 * g.mean()).round(1)})
+             .reindex(ZONES).rename_axis("Zone").reset_index())
+
+    st.subheader(f"Points {opp} gives up to position {pos} by zone")
+    st.caption("Current season, per game. Rank 1 = gives up the most (easiest), 30 = the fewest.")
+    cur = box[box["season"] == SEASON]
+    try:
+        now = load_shots(SEASON)
+    except Exception:
+        return
+    joined = now.merge(cur[["game_id", "athlete_id", "opponent_team_abbreviation", "pos"]],
+                       on=["game_id", "athlete_id"])
+    team_games = joined.groupby("opponent_team_abbreviation")["game_id"].nunique()
+    totals = joined[joined["pos"] == pos].groupby(["opponent_team_abbreviation", "zone"])["points"].sum()
+    per_game = totals.unstack(fill_value=0).div(team_games, axis=0)
+    if opp not in per_game.index:
+        st.info("No data for this opponent yet.")
+        return
+    order = per_game.rank(ascending=False, method="min").astype(int)
+    for col, zone in zip(st.columns(3), ZONES):
+        if zone in per_game:
+            col.metric(zone, f"#{order.loc[opp, zone]} of {len(order)}",
+                       f"{per_game.loc[opp, zone]:.1f} pts", delta_color="off")
+
+
 def player_page(box, pid):
     mine = box[box["athlete_id"] == pid]
     cur = box[box["season"] == SEASON]
@@ -239,7 +369,7 @@ def player_page(box, pid):
                        key=f"opp_{pid}")
     if opp is None:
         return
-    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news"])
+    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart"])
     table = allowed(cur)
     rank = ranks(table, pos)
     with tabs[0]:
@@ -249,15 +379,7 @@ def player_page(box, pid):
                                                          ("rebounds", "Rebounds"), ("assists", "Assists")]):
                 col.metric(label, f"#{rank.loc[opp, key]}", f"{table.loc[(opp, pos), key]:.1f}", delta_color="off")
     with tabs[1]:
-        threes = table.xs(pos, level="pos")["three_point_field_goals_made"]
-        alike = (threes - threes.get(opp, threes.mean())).abs().sort_values().head(8).index
-        st.write(f"Against defenses that give up 3s to this position about as often as {opp}, "
-                 "compared with all opponents this season:")
-        games = mine[mine["season"] == SEASON]
-        show(pd.DataFrame([{"Sample": label, "Games": len(g), **g[list(STATS)].mean().round(1).rename(STATS)}
-                           for label, g in [("Similar defenses", games[games["opponent_team_abbreviation"].isin(alike)]),
-                                            ("All games", games)]]))
-        st.caption("A style proxy only. It does not measure zone, switching or drop coverage.")
+        style_tab(mine[mine["season"] == SEASON], cur, opp)
     with tabs[2]:
         history = mine[mine["opponent_team_abbreviation"] == opp]
         if history.empty:
@@ -275,6 +397,8 @@ def player_page(box, pid):
             st.info("No comparable players have faced this team yet.")
         else:
             show(comps)
+    with tabs[6]:
+        shot_chart(box, pid, opp, pos)
     with tabs[5]:
         report = injuries()
         mates = set(cur.loc[cur["team_abbreviation"] == team, "athlete_display_name"])
