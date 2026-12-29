@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from line_check import line_checker
+
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
 SEASON = TODAY.year + (TODAY.month >= 9)  # 2027 means 2026-27
 FIRST = 2016
@@ -27,6 +29,15 @@ STATS = {"points": "PTS", "rebounds": "REB", "assists": "AST", "three_point_fiel
 LOG = ["game_date", "team_abbreviation", "opponent_team_abbreviation", "minutes", *STATS,
        "field_goals_made", "field_goals_attempted"]
 MARKETS = {"player_points": "PTS", "player_rebounds": "REB", "player_assists": "AST", "player_threes": "3PM"}
+
+
+PROP_STATS = {
+    "Points": ["points"], "Rebounds": ["rebounds"], "Assists": ["assists"],
+    "3-pointers made": ["three_point_field_goals_made"],
+    "Pts + Reb + Ast": ["points", "rebounds", "assists"], "Pts + Reb": ["points", "rebounds"],
+    "Pts + Ast": ["points", "assists"], "Reb + Ast": ["rebounds", "assists"],
+    "Steals": ["steals"], "Blocks": ["blocks"], "Turnovers": ["turnovers"],
+}
 
 
 def fetch(url):
@@ -448,7 +459,7 @@ def player_page(box, pid):
                        key=f"opp_{pid}")
     if opp is None:
         return
-    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart"])
+    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line"])
     table = allowed(cur)
     rank = ranks(table, pos)
     with tabs[0]:
@@ -476,6 +487,8 @@ def player_page(box, pid):
             st.info("No comparable players have faced this team yet.")
         else:
             show(comps)
+    with tabs[7]:
+        line_checker(mine, PROP_STATS, SEASON, opp, "opponent_team_abbreviation", ["season", "game_date"], pid)
     with tabs[6]:
         shot_chart(box, pid, opp, pos)
     with tabs[5]:

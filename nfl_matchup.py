@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from line_check import line_checker
+
 os.environ["NFLREADPY_CACHE"] = "off"
 import nflreadpy as nfl
 
@@ -41,6 +43,21 @@ SIMILAR = {
     "DEF": ["def_tackles_solo", "def_tackle_assists", "def_sacks", "def_qb_hits", "def_pass_defended"],
     "K": ["fg_att", "pat_att"],
 }
+
+
+PROP_STATS = {
+    "Passing yards": ["passing_yards"], "Passing TDs": ["passing_tds"], "Completions": ["completions"],
+    "Pass attempts": ["attempts"], "Interceptions thrown": ["passing_interceptions"],
+    "Rushing yards": ["rushing_yards"], "Rush attempts": ["carries"],
+    "Receiving yards": ["receiving_yards"], "Receptions": ["receptions"],
+    "Rush + receiving yards": ["rushing_yards", "receiving_yards"],
+    "Rush + receiving TDs": ["rushing_tds", "receiving_tds"],
+    "Field goals made": ["fg_made"], "Sacks": ["def_sacks"],
+    "Tackles + assists": ["def_tackles_solo", "def_tackle_assists"],
+}
+# Put the stats that fit each position first
+FIRST_STAT = {"QB": "Passing yards", "RB": "Rushing yards", "WR": "Receiving yards",
+              "TE": "Receiving yards", "K": "Field goals made", "DEF": "Tackles + assists"}
 
 
 def pdf(frame):
@@ -555,7 +572,10 @@ def main():
             st.warning(f"On this week's injury report: {status} ({row['report_primary_injury']})")
     except Exception:
         pass  # the Injuries tab shows the error
-    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news"])
+    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news", "Prop line"])
+    with tabs[6]:
+        ordered = dict(sorted(PROP_STATS.items(), key=lambda item: item[0] != FIRST_STAT[group]))
+        line_checker(mine, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid)
     with tabs[5]:
         week = None if games.empty else int(games["week"].min())
         injuries_and_news(roster, player, group, opp, week)
