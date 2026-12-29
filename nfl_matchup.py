@@ -147,6 +147,8 @@ def scheme(plays, pid, group, opp, since):
     if group == "QB":
         passer = plays["passer_player_id"].fillna(plays["rusher_player_id"])
         views.append(("Dropbacks", plays[(plays["qb_dropback"] == 1) & (passer == pid)], ["Blitz", "Man/zone", "Coverage"]))
+        # Scrambles and designed runs
+        views.append(("Rushes", plays[plays["rusher_player_id"] == pid], ["Blitz", "Man/zone", "Coverage", "Box"]))
     else:
         views.append(("Targets", plays[plays["receiver_player_id"] == pid], ["Man/zone", "Coverage", "Blitz"]))
         if group == "RB":
@@ -158,11 +160,13 @@ def scheme(plays, pid, group, opp, since):
             table = split(mine, dim)
             if table.empty:
                 continue
+            if name in ("Rushes", "Carries"):
+                table.insert(1, "Rush yards", mine.dropna(subset=[dim]).groupby(dim)["yards_gained"].sum())
             seasons = sorted(mine.dropna(subset=[dim])["season"].unique())
             # Opponent tendency: latest season that has this charting
             d = plays.dropna(subset=[dim])
             d = d[d["season"] == d["season"].max()]
-            d = d[d["rush"] == 1] if name == "Carries" else d[d["pass"] == 1]
+            d = d[d["rush"] == 1] if dim == "Box" else d[d["pass"] == 1]
             usage = pd.crosstab(d["defteam"], d[dim], normalize="index")
             table[f"{opp} usage %"] = (usage.loc[opp] * 100).reindex(table.index) if opp in usage.index else np.nan
             ranks = usage.rank(ascending=False, method="min")
