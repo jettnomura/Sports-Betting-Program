@@ -3,9 +3,17 @@
 Install:  pip install streamlit pandas numpy pyarrow nflreadpy
 Run:      streamlit run nfl_matchup.py  (or deploy on Streamlit Community Cloud)
 """
+import os
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+
 import numpy as np
 import pandas as pd
 import streamlit as st
+
+os.environ["NFLREADPY_CACHE"] = "off"
 import nflreadpy as nfl
 
 SEASON = nfl.get_current_season()
@@ -47,27 +55,38 @@ def load_core():
     return sched, roster, stats
 
 
-@st.cache_data(ttl=3600, show_spinner="Loading play-by-play and charting (first run is slow)...")
+def load_seasons(loader, years, columns):
+    """One season at a time, keeping only needed columns, to save memory and avoid type clashes."""
+    frames = []
+    for year in years:
+        frame = loader([year])
+        frames.append(pdf(frame.select([c for c in columns if c in frame.columns])))
+    return pd.concat(frames, ignore_index=True).reindex(columns=columns)
+
+
+@st.cache_resource(ttl=21600, show_spinner="Loading every play since 2016 (first run takes a while)...")
 def load_plays():
-    keep = ["game_id", "play_id", "season", "posteam", "defteam", "pass", "rush", "epa", "yards_gained",
-            "qb_dropback", "passer_player_id", "receiver_player_id", "rusher_player_id",
-            "pass_touchdown", "rush_touchdown", "interception"]
-    plays = pdf(nfl.load_pbp([SEASON - 1, SEASON]).select(keep))
+    keys = ["game_id", "play_id"]
+    every = range(HISTORY_START, SEASON + 1)
+    keep = keys + ["season", "posteam", "defteam", "pass", "rush", "epa", "yards_gained",
+                   "qb_dropback", "passer_player_id", "receiver_player_id", "rusher_player_id",
+                   "pass_touchdown", "rush_touchdown", "interception"]
+    plays = load_seasons(nfl.load_pbp, every, keep)
     plays = plays[(plays["pass"] == 1) | (plays["rush"] == 1)]
 
-    # Load one season at a time: an unused date column differs in type between seasons
-    ftn_cols = ["nflverse_game_id", "nflverse_play_id", "n_blitzers", "n_defense_box"]
-    ftn = pd.concat([pdf(nfl.load_ftn_charting([year]).select(ftn_cols))
-                     for year in (SEASON - 1, SEASON)], ignore_index=True)
+    # FTN charting (blitzes) starts in 2022
+    ftn = load_seasons(nfl.load_ftn_charting, range(2022, SEASON + 1),
+                       ["nflverse_game_id", "nflverse_play_id", "n_blitzers", "n_defense_box"])
     ftn = ftn.rename(columns={"nflverse_game_id": "game_id", "nflverse_play_id": "play_id"})
-    ftn = ftn[["game_id", "play_id", "n_blitzers", "n_defense_box"]]
     # Coverage charting is only released after a season ends
-    part = pdf(nfl.load_participation([SEASON - 1]))
+    part = load_seasons(nfl.load_participation, range(HISTORY_START, SEASON),
+                        ["nflverse_game_id", "play_id", "defense_man_zone_type",
+                         "defense_coverage_type", "defenders_in_box"])
     part = part.rename(columns={"nflverse_game_id": "game_id"})
-    part = part[["game_id", "play_id", "defense_man_zone_type", "defense_coverage_type"]]
 
     for extra in (ftn, part):
-        plays = plays.merge(extra.drop_duplicates(["game_id", "play_id"]), on=["game_id", "play_id"], how="left")
+        plays = plays.merge(extra.drop_duplicates(keys), on=keys, how="left")
+    plays["n_defense_box"] = plays["n_defense_box"].fillna(plays["defenders_in_box"])
     plays["Blitz"] = plays["n_blitzers"].map(lambda n: None if pd.isna(n) else ("Blitz" if n > 0 else "No blitz"))
     plays["Box"] = plays["n_defense_box"].map(lambda n: None if pd.isna(n) else ("8+ in box" if n >= 8 else "7 or fewer"))
     plays["Coverage"] = plays["defense_coverage_type"].replace("", np.nan)
@@ -117,7 +136,7 @@ def split(frame, by):
     })
 
 
-def scheme(plays, pid, group, opp):
+def scheme(plays, pid, group, opp, since):
     st.subheader(f"2. Performance vs {opp}'s scheme")
     if group not in OFFENSE:
         st.info("Scheme splits cover QBs, RBs, WRs and TEs only. See the offense ranks above.")
@@ -132,6 +151,7 @@ def scheme(plays, pid, group, opp):
             views.append(("Carries", plays[(plays["rusher_player_id"] == pid) & (plays["rush"] == 1)], ["Box"]))
 
     for name, mine, dims in views:
+        mine = mine[mine["season"] >= since]
         for dim in dims:
             table = split(mine, dim)
             if table.empty:
@@ -148,11 +168,11 @@ def scheme(plays, pid, group, opp):
             st.write(f"**{name} by {dim.lower()}** (player: {', '.join(map(str, seasons))}; "
                      f"{opp} tendency: {d['season'].max()})")
             st.dataframe(table.round(2), width="stretch")
-    st.caption("Small samples are noisy, so check the Plays column. Coverage is last season's data, "
-               "and coordinators or personnel may have changed.")
+    st.caption("Small samples are noisy, so check the Plays column. Player splits use the seasons you pick; "
+               "opponent usage uses the latest season charted.")
 
 
-def target_share(plays, pid, team, opp):
+def target_share(plays, pid, team, opp, since):
     st.subheader(f"Target share against {opp}'s defensive looks")
     throws = plays[(plays["pass"] == 1) & plays["receiver_player_id"].notna()]
     mine = throws[throws["receiver_player_id"] == pid]
@@ -167,6 +187,7 @@ def target_share(plays, pid, team, opp):
     if not passers.empty and st.checkbox("Only throws from the team's current quarterback",
                                          value=True, key=f"qb_{pid}"):
         pool = pool[pool["passer_player_id"] == passers.mode().iloc[0]]
+    pool = pool[pool["season"] >= since]
     if pool.empty:
         st.info("No targets to show. Try unchecking the quarterback box.")
         return
@@ -182,10 +203,77 @@ def target_share(plays, pid, team, opp):
             got = int((faced["receiver_player_id"] == pid).sum())
             rows.append({dim: look, f"{opp} uses it %": round(rate * 100, 1),
                          "Player targets": got, "Team targets": len(faced),
-                         "Target share %": round(100 * got / len(faced), 1) if len(faced) else None})
+                         "Target share": f"{got / len(faced):.1%}" if len(faced) else "No throws"})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.caption(f"Coverage and man/zone come from {SEASON - 1}; blitz includes {SEASON}. "
+    st.caption(f"Coverage covers seasons through {SEASON - 1}; blitz data runs 2022 to {SEASON}. "
                "Check the team targets count before trusting a percentage.")
+
+
+@st.cache_data(ttl=1800, show_spinner="Checking injury reports...")
+def load_injuries():
+    return pdf(nfl.load_injuries([SEASON]))
+
+
+@st.cache_data(ttl=1800, show_spinner="Looking for recent news...")
+def load_news(name):
+    query = urllib.parse.quote(f'"{name}" NFL when:7d')
+    url = f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        items = ET.fromstring(response.read()).findall("./channel/item")
+    items.sort(key=lambda i: parsedate_to_datetime(i.findtext("pubDate")), reverse=True)
+    return [(i.findtext("title"), i.findtext("link"), i.findtext("pubDate")[:16]) for i in items[:8]]
+
+
+def injuries_and_news(roster, player, group, opp, week):
+    st.subheader("Injuries and news")
+    pid, team, pos = player["gsis_id"], player["team"], player["position"]
+    positions = {pos} if group == "DEF" else {pos, "QB"}
+    cols = ["full_name", "position", "report_status", "report_primary_injury", "practice_status"]
+    try:
+        inj = load_injuries()
+        if week is not None:
+            inj = inj[inj["week"] <= week]
+        for title, club, keep in (
+            (f"{player['full_name']}", team, lambda d: d["gsis_id"] == pid),
+            (f"{team} teammates ({', '.join(sorted(positions))})", team,
+             lambda d: d["position"].isin(positions) & (d["gsis_id"] != pid)),
+            (f"Opponent: {opp} injury report", opp, lambda d: d["position"].notna()),
+        ):
+            club_rows = inj[inj["team"] == club]
+            st.write(f"**{title}**")
+            if club_rows.empty:
+                st.write("No injury report available.")
+                continue
+            latest = club_rows["week"].max()
+            rows = club_rows[club_rows["week"] == latest]
+            rows = rows[keep(rows)]
+            st.caption(f"Week {latest} report" + ("" if week is None or latest == week
+                       else f". The week {week} report is not in the data yet."))
+            if rows.empty:
+                st.write("No one listed.")
+            else:
+                st.dataframe(rows[cols], hide_index=True, width="stretch")
+    except Exception as error:
+        st.warning(f"Injury reports could not be loaded: {error}")
+
+    # Injured reserve and similar players often drop off the weekly report
+    out = roster[(roster["team"] == team) & roster["position"].isin(positions)
+                 & roster["status"].isin(["RES", "INA", "PUP", "NFI", "SUS"])]
+    if not out.empty:
+        st.write("**Reserve or inactive on the roster** (RES includes injured reserve)")
+        st.dataframe(out[["full_name", "position", "status"]], hide_index=True, width="stretch")
+
+    st.write("**Headlines from the past 7 days**")
+    try:
+        news = load_news(player["full_name"])
+        if not news:
+            st.write("No recent headlines found.")
+        for title, link, date in news:
+            safe = title.replace("[", "(").replace("]", ")").replace("$", "\\$")
+            st.markdown(f"- [{safe}]({link}) ({date})")
+    except Exception as error:
+        st.warning(f"News could not be loaded: {error}")
 
 
 def box(frame, group):
@@ -265,13 +353,26 @@ def main():
         return
 
     plays = load_plays()
-    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players"])
+    try:
+        inj = load_injuries()
+        own = inj[inj["gsis_id"] == pid].sort_values("week").tail(1)
+        if not own.empty and not games.empty and own["week"].iloc[0] == games["week"].min():
+            row = own.iloc[0]
+            status = row["report_status"] if pd.notna(row["report_status"]) else row["practice_status"]
+            st.warning(f"On this week's injury report: {status} ({row['report_primary_injury']})")
+    except Exception:
+        pass  # the Injuries tab shows the error
+    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news"])
+    with tabs[5]:
+        week = None if games.empty else int(games["week"].min())
+        injuries_and_news(roster, player, group, opp, week)
     with tabs[0]:
         difficulty(stats, plays, group, opp)
     with tabs[1]:
-        scheme(plays, pid, group, opp)
+        since = st.slider("Player stats from season", HISTORY_START, SEASON, HISTORY_START, key=f"since_{pid}")
+        scheme(plays, pid, group, opp, since)
         if group in ("RB", "WR", "TE"):
-            target_share(plays, pid, team, opp)
+            target_share(plays, pid, team, opp, since)
 
     with tabs[2]:
         st.subheader(f"3. History vs {opp} (since {HISTORY_START})")
