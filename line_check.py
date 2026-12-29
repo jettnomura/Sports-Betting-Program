@@ -32,6 +32,15 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
         st.info("Enter a line above 0, such as 24.5.")
         return
 
+    # Filters apply to every card and chart below
+    if "home_away" in games.columns:
+        where = st.radio("Location", ["All", "Home", "Away"], horizontal=True, key=f"where_{key}")
+        if where != "All":
+            games = games[games["home_away"].astype(str).str.lower() == where.lower()]
+    if "minutes" in games.columns:
+        floor = st.slider("Only games with at least this many minutes", 0, 40, 0, key=f"min_{key}")
+        games = games[games["minutes"] >= floor]
+
     games = games.sort_values(when, ascending=False)
     games = games.assign(Value=games[usable[stat]].fillna(0).sum(axis=1))
     if games.empty:
@@ -40,6 +49,15 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
     current = games[games["season"] == season]
     samples = {"Last 5": current.head(5), "Last 10": current.head(10), "Last 20": games.head(20),
                "Season": current, f"vs {opp}": games[games[opp_column] == opp], "Since 2016": games}
+    values = games["Value"]
+    hit = values > line if side == "Over" else values < line
+    streak = int(hit.astype(int).cumprod().sum())  # newest game first
+    recent = current if len(current) else games
+    projection = (0.5 * recent["Value"].head(5).mean() + 0.3 * games["Value"].head(20).mean()
+                  + 0.2 * recent["Value"].mean())
+    a, b = st.columns(2)
+    a.metric(f"Current {side.lower()} streak", f"{streak} games")
+    b.metric("Simple projection", f"{projection:.1f}", f"{projection - line:+.1f} vs line", delta_color="off")
     columns = st.columns(3) + st.columns(3)
     for column, (label, sample) in zip(columns, samples.items()):
         tile(column, label, sample["Value"], line, side)
@@ -128,3 +146,48 @@ def without_teammates(everyone, pid, team, season, stats, cols, key):
         st.dataframe(table, hide_index=True, width="stretch")
     st.caption("A teammate counts as out if he has no box score for that game. "
                "After a mid-season trade, games before he arrived also count as out.")
+
+
+def american(price):
+    """Decimal odds to American odds."""
+    return f"+{(price - 1) * 100:.0f}" if price >= 2 else f"-{100 / (price - 1):.0f}"
+
+
+def price_board(payloads):
+    """Best price per side across sportsbooks, with value and arbitrage flags."""
+    quotes = {}
+    for payload in payloads:
+        for book in payload.get("bookmakers", []):
+            for market in book["markets"]:
+                sides = {}
+                for o in market["outcomes"]:
+                    sides.setdefault((o["description"], o.get("point")), {})[o["name"]] = o["price"]
+                for (name, line), price in sides.items():
+                    if line is not None and {"Over", "Under"} <= price.keys():
+                        quotes.setdefault((name, market["key"], line), []).append(
+                            (book["title"], price["Over"], price["Under"]))
+    rows = []
+    for (name, market, line), books in quotes.items():
+        # Consensus chance of the over, with each book's margin removed
+        fair = sum((1 / o) / (1 / o + 1 / u) for _, o, u in books) / len(books)
+        over = max(books, key=lambda b: b[1])
+        under = max(books, key=lambda b: b[2])
+        rows.append({
+            "Player": name, "Market": market.replace("player_", "").replace("_", " "), "Line": line,
+            "Best over": american(over[1]), "Over book": over[0],
+            "Best under": american(under[2]), "Under book": under[0],
+            "Over value %": round(100 * (fair * over[1] - 1), 1),
+            "Under value %": round(100 * ((1 - fair) * under[2] - 1), 1),
+            "Arbitrage": "Yes" if 1 / over[1] + 1 / under[2] < 1 else "",
+            "Books": len(books),
+        })
+    if not rows:
+        return
+    st.write("**Best price by sportsbook**")
+    table = pd.DataFrame(rows)
+    fewest = st.slider("Minimum sportsbooks quoting the line", 1, 6, 3, key="min_books")
+    table = table[table["Books"] >= fewest]
+    st.dataframe(table.sort_values(["Over value %", "Under value %"], ascending=False),
+                 hide_index=True, width="stretch")
+    st.caption("Value compares the best price with the average of the books listed. Odds move quickly, "
+               "so confirm a price before relying on it.")

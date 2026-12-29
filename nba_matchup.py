@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import line_checker, without_teammates
+from line_check import line_checker, price_board, without_teammates
 
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
 SEASON = TODAY.year + (TODAY.month >= 9)  # 2027 means 2026-27
@@ -49,7 +49,7 @@ def fetch(url):
 @st.cache_resource(ttl=10800, show_spinner="Loading box scores since 2016 (first run takes a while)...")
 def load_box():
     keep = ["game_id", "season_type", "athlete_id", "athlete_display_name", "athlete_position_abbreviation",
-            "starter", "did_not_play", *LOG]
+            "starter", "did_not_play", "home_away", *LOG]
     frames = []
     for year in range(FIRST, SEASON + 1):
         f = pd.read_parquet(io.BytesIO(fetch(f"{DATA}/espn_nba_player_boxscores/player_box_{year}.parquet")))
@@ -195,6 +195,7 @@ def prop_lines(box):
         return
     if not picked:
         return
+    price_board([odds(f"{base}/{e}/odds?{query}") for e in picked])
     cur = box[box["season"] == SEASON]
     names = cur["athlete_display_name"].map(clean)
     column = {v: k for k, v in STATS.items()}

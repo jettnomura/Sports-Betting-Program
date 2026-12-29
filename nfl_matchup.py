@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import line_checker, without_teammates
+from line_check import line_checker, price_board, without_teammates
 
 os.environ["NFLREADPY_CACHE"] = "off"
 import nflreadpy as nfl
@@ -58,6 +58,11 @@ PROP_STATS = {
 # Put the stats that fit each position first
 FIRST_STAT = {"QB": "Passing yards", "RB": "Rushing yards", "WR": "Receiving yards",
               "TE": "Receiving yards", "K": "Field goals made", "DEF": "Tackles + assists"}
+
+
+@st.cache_data(ttl=21600)
+def load_all_schedules():
+    return nfl.load_schedules(list(range(2016, nfl.get_current_season() + 1))).to_pandas()
 
 
 def pdf(frame):
@@ -491,6 +496,7 @@ def prop_lines(stats):
         st.warning(f"Prop lines could not be loaded: {error}")
         return
 
+    price_board([load_props(key, event_id) for event_id in picked])
     season = stats[stats["season"] == SEASON]
     names = season["player_display_name"].map(clean)
     rows = []
@@ -578,7 +584,11 @@ def main():
                           ("player_id", "player_display_name", "team", "week"), pid)
     with tabs[6]:
         ordered = dict(sorted(PROP_STATS.items(), key=lambda item: item[0] != FIRST_STAT[group]))
-        line_checker(mine, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid)
+        schedules = load_all_schedules()
+        homes = set(zip(schedules["season"], schedules["week"], schedules["home_team"]))
+        located = mine.assign(home_away=["home" if k in homes else "away"
+                                         for k in zip(mine["season"], mine["week"], mine["team"])])
+        line_checker(located, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid)
     with tabs[5]:
         week = None if games.empty else int(games["week"].min())
         injuries_and_news(roster, player, group, opp, week)
