@@ -275,7 +275,7 @@ def style_tab(games, cur, opp):
 ZONES = ["Paint", "Midrange", "3-pointers"]
 
 
-@st.cache_data(ttl=10800, max_entries=3, show_spinner="Loading shot locations...")
+@st.cache_data(ttl=10800, max_entries=12, show_spinner="Loading shot locations...")
 def load_shots(year):
     cols = ["game_id", "athlete_id_1", "shooting_play", "scoring_play", "type_text", "text",
             "coordinate_x_raw", "coordinate_y_raw"]
@@ -306,6 +306,29 @@ def court(ax):
     ax.axis("off")
 
 
+def draw_shots(shots):
+    """Heat maps of attempts, makes and make rate, then a table by zone."""
+    made = shots[shots["made"]]
+    panels = [("Where he shoots", shots, {"bins": "log"}, "Shots", "YlOrRd"),
+              ("Where he makes", made, {"bins": "log"}, "Makes", "YlOrRd"),
+              ("How often he makes them", shots,
+               {"C": shots["made"].astype(float), "reduce_C_function": np.mean, "vmin": 0, "vmax": 1},
+               "Make rate", "RdYlGn")]
+    for col, (title, data, options, label, colors) in zip(st.columns(3), panels):
+        fig, ax = plt.subplots(figsize=(5, 4))
+        if not data.empty:
+            hexes = ax.hexbin(data["coordinate_x_raw"], data["coordinate_y_raw"], gridsize=18,
+                              extent=(0, 50, -5.25, 35), mincnt=1, cmap=colors, **options)
+            fig.colorbar(hexes, ax=ax, shrink=0.7, label=label)
+        court(ax)
+        ax.set_title(title)
+        col.pyplot(fig)
+        plt.close(fig)
+    g = shots.groupby("zone")["made"]
+    show(pd.DataFrame({"Attempts": g.size(), "Makes": g.sum(), "FG %": (100 * g.mean()).round(1)})
+         .reindex(ZONES).rename_axis("Zone").reset_index())
+
+
 def shot_chart(box, pid, opp, pos):
     year = st.selectbox("Shot chart season", list(range(SEASON, FIRST - 1, -1)),
                         format_func=lambda y: f"{y - 1}-{str(y)[2:]}", key=f"shots_{pid}")
@@ -318,20 +341,29 @@ def shot_chart(box, pid, opp, pos):
     if mine.empty:
         st.info("No shot locations for this player in that season.")
     else:
-        for col, title, data in zip(st.columns(2), ["Where he shoots", "Where he makes"],
-                                    [mine, mine[mine["made"]]]):
-            fig, ax = plt.subplots(figsize=(5, 4))
-            if not data.empty:
-                hexes = ax.hexbin(data["coordinate_x_raw"], data["coordinate_y_raw"], gridsize=22,
-                                  extent=(0, 50, -5.25, 35), mincnt=1, cmap="YlOrRd", bins="log")
-                fig.colorbar(hexes, ax=ax, shrink=0.7, label="Shots")
-            court(ax)
-            ax.set_title(f"{title} ({len(data)})")
-            col.pyplot(fig)
-            plt.close(fig)
-        g = mine.groupby("zone")["made"]
-        show(pd.DataFrame({"Attempts": g.size(), "Makes": g.sum(), "FG %": (100 * g.mean()).round(1)})
-             .reindex(ZONES).rename_axis("Zone").reset_index())
+        draw_shots(mine)
+
+    st.subheader(f"Shots against {opp}")
+    since = st.slider("Include meetings since season", FIRST, SEASON, SEASON - 2, key=f"vs_since_{pid}",
+                      help="The number is the year a season ends. Going further back loads more data.")
+    meetings = box[(box["athlete_id"] == pid) & (box["opponent_team_abbreviation"] == opp)
+                   & (box["season"] >= since)]
+    if meetings.empty:
+        st.info("No meetings with this team in those seasons.")
+    else:
+        try:
+            past = pd.concat([load_shots(int(y)) for y in sorted(meetings["season"].unique())])
+        except Exception as error:
+            st.warning(f"Past shot locations could not be loaded: {error}")
+            past = None
+        if past is not None:
+            against = past[(past["athlete_id"] == pid) & past["game_id"].isin(meetings["game_id"])]
+            if against.empty:
+                st.info("No shot locations recorded for these meetings.")
+            else:
+                st.caption(f"{against['game_id'].nunique()} games. Made {int(against['made'].sum())} of "
+                           f"{len(against)} shots ({against['made'].mean():.0%}).")
+                draw_shots(against)
 
     st.subheader(f"Points {opp} gives up to position {pos} by zone")
     st.caption("Current season, per game. Rank 1 = gives up the most (easiest), 30 = the fewest.")
