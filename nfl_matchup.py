@@ -3,10 +3,12 @@
 Install:  pip install streamlit pandas numpy pyarrow nflreadpy
 Run:      streamlit run nfl_matchup.py  (or deploy on Streamlit Community Cloud)
 """
+import json
 import os
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
 import numpy as np
@@ -311,6 +313,146 @@ def similar(stats, pid, group, opp, n=8):
     return pd.DataFrame(rows)
 
 
+MARKETS = {"player_pass_yds": ("Passing yards", "passing_yards"),
+           "player_rush_yds": ("Rushing yards", "rushing_yards"),
+           "player_reception_yds": ("Receiving yards", "receiving_yards"),
+           "player_receptions": ("Receptions", "receptions")}
+ODDS_URL = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events"
+
+
+def upcoming(sched):
+    """Next week on the schedule and each team's opponent in it."""
+    games = sched[sched["home_score"].isna()]
+    if games.empty:
+        return None, {}
+    week = int(games["week"].min())
+    games = games[games["week"] == week]
+    opponents = dict(zip(games["home_team"], games["away_team"]))
+    opponents.update(zip(games["away_team"], games["home_team"]))
+    return week, opponents
+
+
+def defense_ranks(stats, group):
+    """1 = allows the most PPR points to this position (easiest)."""
+    s = stats[(stats["season"] == SEASON) & (stats["season_type"] == "REG") & (stats["group"] == group)]
+    allowed = s.groupby(["opponent_team", "week"])["fantasy_points_ppr"].sum().groupby("opponent_team").mean()
+    return allowed.rank(ascending=False, method="min").astype(int)
+
+
+def best_matchups(sched, roster, stats):
+    week, opponents = upcoming(sched)
+    if week is None:
+        st.info("No upcoming games on the schedule.")
+        return
+    st.caption(f"Week {week}. Active players facing the defenses that allow the most PPR points to their "
+               "position. Rank 1 = easiest.")
+    cutoff = st.slider("Show matchups ranked up to", 1, 16, 3)
+    avg = stats[stats["season"] == SEASON].groupby("player_id")["fantasy_points_ppr"].agg(["mean", "size"])
+    try:
+        inj = load_injuries()
+        status = inj[inj["week"] == week].set_index("gsis_id")["report_status"].dropna().to_dict()
+    except Exception:
+        status = {}
+        st.warning("Injury report unavailable, so injured players may be listed.")
+    for col, group in zip(st.tabs(OFFENSE), OFFENSE):
+        ranks = defense_ranks(stats, group)
+        rows = []
+        for r in roster[(roster["position"] == group) & (roster["status"] == "ACT")].itertuples():
+            opp = opponents.get(r.team)
+            if opp not in ranks.index or ranks[opp] > cutoff or r.gsis_id not in avg.index:
+                continue
+            if status.get(r.gsis_id) in ("Out", "Doubtful"):
+                continue
+            rows.append({"Matchup rank": ranks[opp], "Player": r.full_name, "Team": r.team, "Opponent": opp,
+                         "PPR per game": round(avg.loc[r.gsis_id, "mean"], 1),
+                         "Games": int(avg.loc[r.gsis_id, "size"]), "Injury": status.get(r.gsis_id, "")})
+        with col:
+            if rows:
+                table = pd.DataFrame(rows).sort_values(["Matchup rank", "PPR per game"], ascending=[True, False])
+                st.dataframe(table, hide_index=True, width="stretch")
+            else:
+                st.info("No players at this cutoff.")
+
+
+def get_json(url, **params):
+    with urllib.request.urlopen(f"{url}?{urllib.parse.urlencode(params)}", timeout=15) as response:
+        return json.load(response)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_events(key):
+    return get_json(ODDS_URL, apiKey=key)
+
+
+@st.cache_data(ttl=3600, show_spinner="Loading prop lines...")
+def load_props(key, event_id):
+    return get_json(f"{ODDS_URL}/{event_id}/odds", apiKey=key, regions="us",
+                    markets=",".join(MARKETS), oddsFormat="decimal")
+
+
+def clean(name):
+    words = "".join(c for c in name.lower() if c.isalnum() or c == " ").split()
+    return " ".join(w for w in words if w not in ("jr", "sr", "ii", "iii", "iv"))
+
+
+def prop_lines(stats):
+    try:
+        key = st.secrets["ODDS_API_KEY"]
+    except Exception:
+        st.info("To see prop lines, get a free key at the-odds-api.com and add it in your Streamlit "
+                "app's Secrets as ODDS_API_KEY.")
+        return
+    try:
+        now = datetime.now(timezone.utc)
+        events = {}
+        for e in load_events(key):
+            start = datetime.fromisoformat(e["commence_time"].replace("Z", "+00:00"))
+            if now < start < now + timedelta(days=8):
+                events[e["id"]] = f"{e['away_team']} at {e['home_team']}"
+        picked = st.multiselect("Games (each one uses API credits)", list(events), format_func=events.get)
+        if not picked:
+            return
+        probs = {}
+        for event_id in picked:
+            for book in load_props(key, event_id).get("bookmakers", []):
+                for market in book["markets"]:
+                    sides = {}
+                    for o in market["outcomes"]:
+                        sides.setdefault((o["description"], o.get("point")), {})[o["name"]] = o["price"]
+                    for (name, line), price in sides.items():
+                        if line is not None and {"Over", "Under"} <= price.keys():
+                            over, under = 1 / price["Over"], 1 / price["Under"]
+                            # Dividing by the total removes the sportsbook's margin
+                            probs.setdefault((name, market["key"], line), []).append(over / (over + under))
+    except Exception as error:
+        st.warning(f"Prop lines could not be loaded: {error}")
+        return
+
+    season = stats[stats["season"] == SEASON]
+    names = season["player_display_name"].map(clean)
+    rows = []
+    for (name, market, line), values in probs.items():
+        label, column = MARKETS[market]
+        games = season.loc[names == clean(name), column].dropna()
+        if len(games) < 6:
+            continue
+        over = sum(values) / len(values)
+        side = "Over" if over >= 0.5 else "Under"
+        hits = (games > line) if side == "Over" else (games < line)
+        rows.append({"Player": name, "Prop": label, "Pick": side, "Line": line,
+                     "Market chance %": round(100 * max(over, 1 - over), 1),
+                     "Season hit rate %": round(100 * hits.mean(), 1),
+                     "Games": len(games), "Books": len(values)})
+    if not rows:
+        st.info("No lines posted yet for these games, or no players with 6 or more games.")
+        return
+    order = st.radio("Sort by", ["Market chance %", "Season hit rate %"], horizontal=True)
+    st.dataframe(pd.DataFrame(rows).sort_values(order, ascending=False), hide_index=True, width="stretch")
+    st.caption("These are estimates, not predictions. Market chance comes from the sportsbooks' prices; "
+               "hit rate is how often the player cleared this line this season. A likely pick is not "
+               "necessarily a profitable one. Sports betting is not legal in Hawaii.")
+
+
 def main():
     st.set_page_config(page_title="NFL matchup analyzer", layout="wide")
     sched, roster, stats = load_core()
@@ -325,6 +467,11 @@ def main():
         if choice:
             st.session_state["pid"] = choice
             st.rerun()
+        matchups, props = st.tabs(["Best matchups", "Prop lines"])
+        with matchups:
+            best_matchups(sched, roster, stats)
+        with props:
+            prop_lines(stats)
         return
 
     pid = st.session_state["pid"]
