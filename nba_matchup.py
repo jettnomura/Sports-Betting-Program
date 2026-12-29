@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -294,7 +295,7 @@ def load_shots(year):
 
 
 def court(ax):
-    line = {"color": "black", "linewidth": 1}
+    line = {"color": "white", "linewidth": 2.5}
     for x0, x1, y0, y1 in [(0, 50, -5.25, -5.25), (17, 17, -5.25, 13.75), (33, 33, -5.25, 13.75),
                            (17, 33, 13.75, 13.75), (3, 3, -5.25, 8.95), (47, 47, -5.25, 8.95)]:
         ax.plot([x0, x1], [y0, y1], **line)
@@ -306,27 +307,67 @@ def court(ax):
     ax.axis("off")
 
 
-def draw_shots(shots):
-    """Heat maps of attempts, makes and make rate, then a table by zone."""
-    made = shots[shots["made"]]
-    panels = [("Where he shoots", shots, {"bins": "log"}, "Shots", "YlOrRd"),
-              ("Where he makes", made, {"bins": "log"}, "Makes", "YlOrRd"),
-              ("How often he makes them", shots,
-               {"C": shots["made"].astype(float), "reduce_C_function": np.mean, "vmin": 0, "vmax": 1},
-               "Make rate", "RdYlGn")]
-    for col, (title, data, options, label, colors) in zip(st.columns(3), panels):
-        fig, ax = plt.subplots(figsize=(5, 4))
-        if not data.empty:
-            hexes = ax.hexbin(data["coordinate_x_raw"], data["coordinate_y_raw"], gridsize=18,
-                              extent=(0, 50, -5.25, 35), mincnt=1, cmap=colors, **options)
-            fig.colorbar(hexes, ax=ax, shrink=0.7, label=label)
-        court(ax)
-        ax.set_title(title)
-        col.pyplot(fig)
+# Where each zone's label sits, in feet (hoop at (25, 0))
+SPOTS = [(25, 3), (13, 0), (25, 11.8), (37, 0), (7.6, 8), (13.3, 16.5), (25, 19.5), (36.7, 16.5),
+         (42.4, 8), (2.8, -2.7), (47.2, -2.7), (8, 30), (25, 30), (42, 30)]
+
+
+def zone_ids(x, y, three=None):
+    """Zone number (index into SPOTS) for court locations."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    corner = (np.abs(x - 25) >= 22) & (y <= 8.95)
+    r = np.hypot(x - 25, y)
+    angle = np.degrees(np.arctan2(x - 25, y))  # 0 = straight out from the hoop
+    if three is None:
+        three = corner | (r >= 23.75)
+    side = lambda limit: np.where(angle < -limit, 0, np.where(angle > limit, 2, 1))
+    deep = np.select([angle < -54, angle < -15, angle <= 15, angle <= 54], [4, 5, 6, 7], 8)
+    two = np.select([r < 8, r < 16], [0, 1 + side(30)], deep)
+    long = np.where(corner, np.where(x < 25, 9, 10), 11 + side(18))
+    return np.where(three, long, two)
+
+
+def zone_chart(shots, league):
+    """Zones colored by FG% against the league average, labeled with makes / attempts."""
+    def by_zone(data):
+        ids = zone_ids(data["coordinate_x_raw"], data["coordinate_y_raw"], data["zone"] == "3-pointers")
+        return data["made"].groupby(ids).agg(["sum", "size"]).reindex(range(len(SPOTS)), fill_value=0)
+
+    mine, everyone = by_zone(shots), by_zone(league)
+    colors = []
+    for z in range(len(SPOTS)):
+        made, tried = mine.loc[z]
+        if not tried:
+            colors.append("#c9c9c9")
+            continue
+        gap = made / tried - everyone.loc[z, "sum"] / max(everyone.loc[z, "size"], 1)
+        colors.append("#76b947" if gap > 0.03 else "#e8694a" if gap < -0.03 else "#f2d44e")
+
+    xs, ys = np.linspace(0, 50, 1000), np.linspace(-5.25, 42, 945)
+    grid = zone_ids(*np.meshgrid(xs, ys))
+    fig, ax = plt.subplots(figsize=(7, 6.6))
+    ax.imshow(grid, extent=(0, 50, -5.25, 42), origin="lower", cmap=ListedColormap(colors),
+              vmin=-0.5, vmax=len(SPOTS) - 0.5, interpolation="nearest")
+    ax.contour(xs, ys, grid, levels=np.arange(len(SPOTS)) + 0.5, colors="#222222", linewidths=0.8)
+    court(ax)
+    ax.set_ylim(42, -5.25)  # hoop at the top
+    for z, (px, py) in enumerate(SPOTS):
+        made, tried = mine.loc[z]
+        label = f"{made:.0f} / {tried:.0f}\n{made / tried:.1%}" if tried else "0 / 0\n-"
+        ax.text(px, py, label, ha="center", va="center", color="white", fontsize=8 if z in (9, 10) else 10,
+                bbox={"boxstyle": "round", "facecolor": "#555555", "alpha": 0.85, "edgecolor": "none"})
+    fig.tight_layout()
+    return fig
+
+
+def draw_shots(shots, league):
+    _, middle, _ = st.columns([1, 3, 1])
+    with middle:
+        fig = zone_chart(shots, league)
+        st.pyplot(fig)
         plt.close(fig)
-    g = shots.groupby("zone")["made"]
-    show(pd.DataFrame({"Attempts": g.size(), "Makes": g.sum(), "FG %": (100 * g.mean()).round(1)})
-         .reindex(ZONES).rename_axis("Zone").reset_index())
+        st.caption("Green: above the league FG% for that zone. Yellow: within 3 points. "
+                   "Red: below. Gray: no attempts.")
 
 
 def shot_chart(box, pid, opp, pos):
@@ -341,7 +382,7 @@ def shot_chart(box, pid, opp, pos):
     if mine.empty:
         st.info("No shot locations for this player in that season.")
     else:
-        draw_shots(mine)
+        draw_shots(mine, shots)
 
     st.subheader(f"Shots against {opp}")
     since = st.slider("Include meetings since season", FIRST, SEASON, SEASON - 2, key=f"vs_since_{pid}",
@@ -363,7 +404,7 @@ def shot_chart(box, pid, opp, pos):
             else:
                 st.caption(f"{against['game_id'].nunique()} games. Made {int(against['made'].sum())} of "
                            f"{len(against)} shots ({against['made'].mean():.0%}).")
-                draw_shots(against)
+                draw_shots(against, past)
 
     st.subheader(f"Points {opp} gives up to position {pos} by zone")
     st.caption("Current season, per game. Rank 1 = gives up the most (easiest), 30 = the fewest.")
