@@ -61,6 +61,24 @@ def rates(stats):
     return out
 
 
+def play_feed(summary, sport):
+    """Every play so far, newest first."""
+    if sport == "NBA":
+        plays = summary.get("plays", [])
+    else:
+        drives = summary.get("drives", {})
+        everything = drives.get("previous", []) + ([drives["current"]] if drives.get("current") else [])
+        # The current drive can also appear in the previous list, so de-duplicate by play id
+        plays = list({p["id"]: p for d in everything for p in d.get("plays", [])}.values())
+    return pd.DataFrame([{
+        "Quarter": p.get("period", {}).get("number"),
+        "Clock": p.get("clock", {}).get("displayValue"),
+        "Play": p.get("text", ""),
+        "Score (away-home)": f"{p.get('awayScore', '')}-{p.get('homeScore', '')}",
+        "Scoring": "✅" if p.get("scoringPlay") else "",
+    } for p in reversed(plays)])
+
+
 @st.fragment(run_every="15s")
 def live(sport):
     try:
@@ -94,10 +112,20 @@ def live(sport):
         return
 
     try:
-        players = player_lines(get(f"{BASE}/{SPORTS[sport]}/summary?event={game}"))
+        summary = get(f"{BASE}/{SPORTS[sport]}/summary?event={game}")
+        players = player_lines(summary)
+        feed = play_feed(summary, sport)
     except Exception as error:
         st.warning(f"Box score unavailable: {error}")
         return
+    st.write("**Play by play**")
+    if feed.empty:
+        st.info("No plays posted yet.")
+    else:
+        st.info(feed.iloc[0]["Play"])  # most recent play
+        st.dataframe(feed, hide_index=True, width="stretch", height=350)
+
+    st.write("**Player stats**")
     if not players:
         st.info("No player stats yet.")
         return
