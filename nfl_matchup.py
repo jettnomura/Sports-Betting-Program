@@ -138,7 +138,7 @@ def split(frame, by):
     })
 
 
-def scheme(plays, pid, group, opp, since):
+def scheme(plays, pid, group, opp, since, position_ids):
     st.subheader(f"2. Performance vs {opp}'s scheme")
     if group not in OFFENSE:
         st.info("Scheme splits cover QBs, RBs, WRs and TEs only. See the offense ranks above.")
@@ -163,14 +163,23 @@ def scheme(plays, pid, group, opp, since):
             if name in ("Rushes", "Carries"):
                 table.insert(1, "Rush yards", mine.dropna(subset=[dim]).groupby(dim)["yards_gained"].sum())
             seasons = sorted(mine.dropna(subset=[dim])["season"].unique())
-            # Opponent tendency: latest season that has this charting
+            # Opponent tendency against this position, latest charted season
             d = plays.dropna(subset=[dim])
             d = d[d["season"] == d["season"].max()]
-            d = d[d["rush"] == 1] if dim == "Box" else d[d["pass"] == 1]
+            if name == "Dropbacks":
+                who = d["passer_player_id"].fillna(d["rusher_player_id"])
+            else:
+                who = d["rusher_player_id" if name in ("Rushes", "Carries") else "receiver_player_id"]
+            d = d[who.isin(position_ids)]
             usage = pd.crosstab(d["defteam"], d[dim], normalize="index")
-            table[f"{opp} usage %"] = (usage.loc[opp] * 100).reindex(table.index) if opp in usage.index else np.nan
-            ranks = usage.rank(ascending=False, method="min")
-            table["Usage rank (1 = most)"] = ranks.loc[opp].reindex(table.index) if opp in ranks.index else np.nan
+            if opp in usage.index:
+                table[f"{opp} usage vs {group}s %"] = (usage.loc[opp] * 100).reindex(table.index)
+                ranks = usage.rank(ascending=False, method="min")
+                table["Usage rank (1 = most)"] = ranks.loc[opp].reindex(table.index)
+                allowed = d.groupby(["defteam", dim])["epa"].mean().unstack()
+                table[f"EPA {opp} allows to {group}s"] = allowed.loc[opp].reindex(table.index)
+                easy = allowed.rank(ascending=False, method="min")
+                table["Matchup rank (1 = easiest)"] = easy.loc[opp].reindex(table.index)
             st.write(f"**{name} by {dim.lower()}** (player: {', '.join(map(str, seasons))}; "
                      f"{opp} tendency: {d['season'].max()})")
             st.dataframe(table.round(2), width="stretch")
@@ -178,7 +187,7 @@ def scheme(plays, pid, group, opp, since):
                "opponent usage uses the latest season charted.")
 
 
-def target_share(plays, pid, team, opp, since):
+def target_share(plays, pid, team, opp, since, position_ids):
     st.subheader(f"Target share against {opp}'s defensive looks")
     throws = plays[(plays["pass"] == 1) & plays["receiver_player_id"].notna()]
     mine = throws[throws["receiver_player_id"] == pid]
@@ -202,12 +211,12 @@ def target_share(plays, pid, team, opp, since):
     for dim in ["Coverage", "Man/zone", "Blitz"]:
         d = plays[(plays["pass"] == 1)].dropna(subset=[dim])
         d = d[d["season"] == d["season"].max()]
-        usage = d[d["defteam"] == opp][dim].value_counts(normalize=True)  # most used first
+        usage = d[(d["defteam"] == opp) & d["receiver_player_id"].isin(position_ids)][dim].value_counts(normalize=True)  # most used first
         rows = []
         for look, rate in usage.items():
             faced = pool[pool[dim] == look]
             got = int((faced["receiver_player_id"] == pid).sum())
-            rows.append({dim: look, f"{opp} uses it %": round(rate * 100, 1),
+            rows.append({dim: look, f"{opp} usage at this position %": round(rate * 100, 1),
                          "Player targets": got, "Team targets": len(faced),
                          "Target share": f"{got / len(faced):.1%}" if len(faced) else "No throws"})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
@@ -554,9 +563,9 @@ def main():
         difficulty(stats, plays, group, opp)
     with tabs[1]:
         since = st.slider("Player stats from season", HISTORY_START, SEASON, HISTORY_START, key=f"since_{pid}")
-        scheme(plays, pid, group, opp, since)
+        scheme(plays, pid, group, opp, since, set(stats.loc[stats["group"] == group, "player_id"]))
         if group in ("RB", "WR", "TE"):
-            target_share(plays, pid, team, opp, since)
+            target_share(plays, pid, team, opp, since, set(stats.loc[stats["group"] == group, "player_id"]))
 
     with tabs[2]:
         st.subheader(f"3. History vs {opp} (since {HISTORY_START})")

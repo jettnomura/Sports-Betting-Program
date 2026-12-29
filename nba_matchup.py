@@ -232,14 +232,19 @@ def similar(cur, pid, opp):
 SCHEMES = {"zone_pct": "Zone", "switch_pct": "Switching", "drop_pct": "Drop coverage"}
 
 
-def compare(games, teams, label):
+def compare(games, teams, label, peers):
     """Player averages against a group of teams next to all games."""
     groups = [(label, games[games["opponent_team_abbreviation"].isin(teams)]), ("All games", games)]
     show(pd.DataFrame([{"Sample": name, "Games": len(g), **g[list(STATS)].mean().round(1).rename(STATS)}
                        for name, g in groups]))
+    pos = peers["pos"].iloc[0]
+    theirs = peers[peers["opponent_team_abbreviation"].isin(teams)][list(STATS)].mean()
+    usual = peers[list(STATS)].mean()
+    st.caption(f"All position {pos} players, per player game, against these teams vs all teams: "
+               + ", ".join(f"{v} {theirs[k]:.1f} vs {usual[k]:.1f}" for k, v in list(STATS.items())[:4]))
 
 
-def style_tab(games, cur, opp):
+def style_tab(games, cur, opp, pos):
     st.subheader(f"Defensive schemes {opp} likes to run")
     try:
         schemes = pd.read_csv("nba_schemes.csv").set_index("team")
@@ -254,13 +259,14 @@ def style_tab(games, cur, opp):
         rank = int(values.rank(ascending=False, method="min")[opp])
         st.write(f"**{label}:** {values[opp]:g}% of the time, #{rank} of {len(values)} teams (1 = most)")
         alike = (values - values[opp]).abs().drop(opp).sort_values().head(7).index.tolist() + [opp]
-        compare(games, alike, f"Teams with similar {label.lower()} use")
+        compare(games, alike, f"Teams with similar {label.lower()} use", cur[cur["pos"] == pos])
     if not found:
         st.info("Fill in nba_schemes.csv for this opponent and at least eight other teams to see scheme splits.")
 
-    st.subheader("Measured tendencies this season")
+    st.subheader(f"Measured tendencies against position {pos} this season")
     st.caption("Calculated from box scores. Rank 1 = most per game. These describe results, not play calls.")
-    per_game = cur.groupby(["opponent_team_abbreviation", "game_id"])[list(STATS)].sum()
+    peers = cur[cur["pos"] == pos]
+    per_game = peers.groupby(["opponent_team_abbreviation", "game_id"])[list(STATS)].sum()
     allowed_by_team = per_game.groupby("opponent_team_abbreviation").mean()
     for column, label in [("three_point_field_goals_made", "Allows threes"), ("assists", "Allows assists"),
                           ("turnovers", "Forces turnovers"), ("rebounds", "Allows rebounds")]:
@@ -270,7 +276,7 @@ def style_tab(games, cur, opp):
         rank = int(values.rank(ascending=False, method="min")[opp])
         st.write(f"**{label}:** {values[opp]:.1f} per game, #{rank} of {len(values)}")
         alike = (values - values[opp]).abs().drop(opp).sort_values().head(7).index.tolist() + [opp]
-        compare(games, alike, "Similar defenses")
+        compare(games, alike, "Similar defenses", peers)
 
 
 ZONES = ["Paint", "Midrange", "3-pointers"]
@@ -452,7 +458,7 @@ def player_page(box, pid):
                                                          ("rebounds", "Rebounds"), ("assists", "Assists")]):
                 col.metric(label, f"#{rank.loc[opp, key]}", f"{table.loc[(opp, pos), key]:.1f}", delta_color="off")
     with tabs[1]:
-        style_tab(mine[mine["season"] == SEASON], cur, opp)
+        style_tab(mine[mine["season"] == SEASON], cur, opp, pos)
     with tabs[2]:
         history = mine[mine["opponent_team_abbreviation"] == opp]
         if history.empty:
