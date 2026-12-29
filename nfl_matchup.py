@@ -76,9 +76,9 @@ def load_plays():
 
 
 def rank_table(values, hardest_is_low):
-    """Rank 1 = toughest matchup."""
+    """Rank 1 = easiest matchup, 32 = toughest."""
     out = values.to_frame("Value")
-    out["Rank"] = out["Value"].rank(ascending=hardest_is_low, method="min").astype(int)
+    out["Rank"] = out["Value"].rank(ascending=not hardest_is_low, method="min").astype(int)
     return out.sort_values("Rank")
 
 
@@ -97,7 +97,7 @@ def difficulty(stats, plays, group, opp):
         tables["Run offense (EPA per play)"] = rank_table(cur[cur["rush"] == 1].groupby("posteam")["epa"].mean(), False)
 
     st.subheader(f"1. Matchup difficulty vs {opp}")
-    st.caption("1 = toughest, 32 = easiest. Current season.")
+    st.caption("1 = easiest, 32 = toughest. Current season.")
     for col, (label, t) in zip(st.columns(len(tables)), tables.items()):
         if opp in t.index:
             col.metric(label, f"#{t.loc[opp, 'Rank']} of {len(t)}", f"{t.loc[opp, 'Value']:.2f}", delta_color="off")
