@@ -350,6 +350,25 @@ def starting_qbs(sched, roster, status):
     return set(starters.values())
 
 
+def top_players(roster, stats, status):
+    """RB1, WR1, WR2 and TE1 by opportunities (carries + targets) over each team's last three games."""
+    season = stats[stats["season"] == SEASON]
+    weeks = season[["team", "week"]].drop_duplicates().sort_values("week").groupby("team").tail(3)
+    recent = season.merge(weeks, on=["team", "week"])
+    recent = recent.assign(opps=recent["carries"].fillna(0) + recent["targets"].fillna(0))
+    totals = recent.groupby(["team", "player_id"], as_index=False)["opps"].sum()
+
+    healthy = roster[(roster["status"] == "ACT") & ~roster["gsis_id"].isin(
+        [pid for pid, s in status.items() if s in ("Out", "Doubtful")])]
+    totals = totals.merge(healthy[["gsis_id", "team", "position"]],
+                          left_on=["player_id", "team"], right_on=["gsis_id", "team"])
+    chosen = set()
+    for position, count in (("RB", 1), ("WR", 2), ("TE", 1)):
+        top = totals[totals["position"] == position].sort_values("opps", ascending=False)
+        chosen |= set(top.groupby("team").head(count)["player_id"])
+    return chosen
+
+
 def best_matchups(sched, roster, stats):
     week, opponents = upcoming(sched)
     if week is None:
@@ -365,12 +384,12 @@ def best_matchups(sched, roster, stats):
     except Exception:
         status = {}
         st.warning("Injury report unavailable, so injured players may be listed.")
-    starters = starting_qbs(sched, roster, status)
+    starters = starting_qbs(sched, roster, status) | top_players(roster, stats, status)
     for col, group in zip(st.tabs(OFFENSE), OFFENSE):
         ranks = defense_ranks(stats, group)
         rows = []
         for r in roster[(roster["position"] == group) & (roster["status"] == "ACT")].itertuples():
-            if group == "QB" and r.gsis_id not in starters:
+            if r.gsis_id not in starters:
                 continue
             opp = opponents.get(r.team)
             if opp not in ranks.index or ranks[opp] > cutoff or r.gsis_id not in avg.index:
