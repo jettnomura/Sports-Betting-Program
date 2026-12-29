@@ -1,42 +1,76 @@
 """Shared prop line checker used by the NFL and NBA pages."""
+import altair as alt
 import pandas as pd
 import streamlit as st
+
+
+def tile(column, label, values, line, side):
+    """A colored hit-rate card."""
+    if values.empty:
+        big, small, color = "-", "no games", "#6b7280"
+    else:
+        hits = int((values > line).sum() if side == "Over" else (values < line).sum())
+        rate = hits / len(values)
+        big, small = f"{rate:.0%}", f"{hits} of {len(values)}"
+        color = "#15803d" if rate >= 0.6 else "#b45309" if rate >= 0.45 else "#b91c1c"
+    column.markdown(
+        f"<div style='background:{color};color:white;border-radius:12px;padding:10px;text-align:center;"
+        f"margin-bottom:8px'><div style='font-size:.8rem'>{label}</div>"
+        f"<div style='font-size:1.6rem;font-weight:700'>{big}</div>"
+        f"<div style='font-size:.75rem'>{small}</div></div>", unsafe_allow_html=True)
 
 
 def line_checker(games, stats, season, opp, opp_column, when, key):
     """games: one row per game played. stats: {label: [columns to add up]}. when: columns giving game order."""
     usable = {label: cols for label, cols in stats.items() if set(cols) <= set(games.columns)}
-    a, b = st.columns(2)
-    stat = a.selectbox("Stat", list(usable), key=f"stat_{key}")
-    line = b.number_input("Prop line", min_value=0.0, step=0.5, key=f"line_{key}_{stat}")
+    with st.container(border=True):
+        stat = st.radio("Market", list(usable), horizontal=True, key=f"stat_{key}")
+        a, b = st.columns(2)
+        line = b.number_input("Line", min_value=0.0, step=0.5, key=f"line_{key}_{stat}")
+        side = a.radio("Pick", ["Over", "Under"], horizontal=True, key=f"side_{key}")
     if not line:
         st.info("Enter a line above 0, such as 24.5.")
         return
 
     games = games.sort_values(when, ascending=False)
     games = games.assign(Value=games[usable[stat]].fillna(0).sum(axis=1))
-    current = games[games["season"] == season]
-    rows = []
-    for label, sample in [("Last 5 games", current.head(5)), ("Last 10 games", current.head(10)),
-                          ("This season", current), (f"Against {opp}", games[games[opp_column] == opp]),
-                          ("Since 2016", games)]:
-        total = len(sample)
-        if not total:
-            continue
-        over, under = int((sample["Value"] > line).sum()), int((sample["Value"] < line).sum())
-        rows.append({"Sample": label, "Games": total, "Over": over, "Under": under, "Push": total - over - under,
-                     "Over %": round(100 * over / total, 1), "Under %": round(100 * under / total, 1),
-                     "Average": round(sample["Value"].mean(), 1)})
-    if not rows:
+    if games.empty:
         st.info("No games found for this player.")
         return
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    current = games[games["season"] == season]
+    samples = {"Last 5": current.head(5), "Last 10": current.head(10), "Last 20": games.head(20),
+               "Season": current, f"vs {opp}": games[games[opp_column] == opp], "Since 2016": games}
+    columns = st.columns(3) + st.columns(3)
+    for column, (label, sample) in zip(columns, samples.items()):
+        tile(column, label, sample["Value"], line, side)
 
-    st.write("**Last 15 games**")
-    recent = games.head(15)[[*when, opp_column, "Value"]].rename(columns={opp_column: "Opponent", "Value": stat})
-    recent["Result"] = recent[stat].map(lambda v: "✅ Over" if v > line else "❌ Under" if v < line else "Push")
-    st.dataframe(recent, hide_index=True, width="stretch")
-    st.caption("Past results only. Games the player missed are not counted.")
+    view = st.radio("Chart", list(samples), index=1, horizontal=True, key=f"view_{key}")
+    shown = samples[view].head(30).iloc[::-1]  # oldest on the left
+    if shown.empty:
+        st.info("No games in this sample.")
+        return
+    data = pd.DataFrame({
+        "Game": range(len(shown)),
+        "Opponent": shown[opp_column].to_numpy(),
+        "When": shown[when].astype(str).agg(" · ".join, axis=1).to_numpy(),
+        stat: shown["Value"].to_numpy(),
+    })
+    data["Result"] = ["Push" if v == line else "Hit" if (v > line) == (side == "Over") else "Miss"
+                      for v in data[stat]]
+    names = dict(enumerate(data["Opponent"]))
+    x = alt.X("Game:O", title=None, axis=alt.Axis(labelExpr=f"{ {str(k): str(v) for k, v in names.items()} }[datum.value]"))
+    bars = alt.Chart(data).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
+        x=x, y=alt.Y(f"{stat}:Q", title=stat),
+        color=alt.Color("Result:N", legend=None,
+                        scale=alt.Scale(domain=["Hit", "Miss", "Push"], range=["#22c55e", "#ef4444", "#9ca3af"])),
+        tooltip=["When", "Opponent", stat, "Result"])
+    rule = alt.Chart(pd.DataFrame({"line": [line]})).mark_rule(strokeDash=[6, 4], size=2, color="#9ca3af").encode(y="line:Q")
+    st.altair_chart(bars + rule, width="stretch")
+    a, b, c = st.columns(3)
+    a.metric("Average", f"{shown['Value'].mean():.1f}")
+    b.metric("Median", f"{shown['Value'].median():.1f}")
+    c.metric("Line", f"{line:g}")
+    st.caption("Past results, not the chance of hitting next game. Games the player missed are not counted.")
 
 
 def without_teammates(everyone, pid, team, season, stats, cols, key):
