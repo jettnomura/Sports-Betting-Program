@@ -111,7 +111,20 @@ def without_teammates(everyone, pid, team, season, stats, cols, key):
                 row[stat] = round(games[parts].fillna(0).sum(axis=1).mean(), 1) if len(games) else None
         rows.append(row)
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    if not (~someone_played).any():
+    out_games = mine[~someone_played]
+    if out_games.empty:
         st.info("The player has no games with all of those teammates out.")
+    else:
+        st.write("**Game log with all selected teammates out**")
+        date = "game_date" if "game_date" in out_games else "week"
+        opponent = "opponent_team_abbreviation" if "opponent_team_abbreviation" in out_games else "opponent_team"
+        log = out_games.sort_values(["season", date], ascending=False)
+        table = log[[c for c in ("season", date, opponent, "minutes") if c in log]].rename(
+            columns={"season": "Season", "game_date": "Date", "week": "Week", opponent: "Opponent",
+                     "minutes": "Minutes"})
+        for stat, parts in stats.items():
+            if stat in rows[0]:  # same stats as the averages above
+                table[stat] = log[parts].fillna(0).sum(axis=1)
+        st.dataframe(table, hide_index=True, width="stretch")
     st.caption("A teammate counts as out if he has no box score for that game. "
                "After a mid-season trade, games before he arrived also count as out.")
