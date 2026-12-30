@@ -4,6 +4,7 @@ Run: streamlit run nba_matchup.py
 """
 import io
 import json
+import re
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -246,7 +247,42 @@ def similar(cur, pid, opp):
     return pd.DataFrame(rows)
 
 
-SCHEMES = {"zone_pct": "Zone", "switch_pct": "Switching", "drop_pct": "Drop coverage"}
+SCHEME_SOURCE = "https://bankrollszn.com/nba-defensive-schemes"
+
+
+def parse_schemes(page):
+    """Read the team table from the page, whether it arrives as HTML or Markdown."""
+    text = re.sub(r"</t[dh]>", " | ", page)
+    text = re.sub(r"</tr>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    row = re.compile(r"([A-Z]{2,4})\s*\|\s*(Drop heavy|Switch heavy|Mixed)\s*\|\s*(Balanced|Plays big|Plays small)"
+                     r"\s*\|[^|\n]*\|\s*([+-]?\d[\d.]*)\s*\|\s*([+-]?\d[\d.]*)\s*\|\s*(\d[\d.]*)")
+    rows = [{"team": t, "scheme": scheme.replace(" heavy", "-heavy"), "drop_score": float(drop),
+             "switch_score": float(switch), "bigs_on_floor": float(bigs), "size_style": size.split()[-1].title()}
+            for t, scheme, size, drop, switch, bigs in row.findall(text)]
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(ttl=10800, show_spinner="Checking for new scheme ratings...")
+def load_schemes():
+    """Live ratings when all 30 teams can be read, otherwise the saved copy."""
+    try:
+        request = urllib.request.Request(SCHEME_SOURCE, headers={"User-Agent": "Mozilla/5.0",
+                                                                 "Accept": "text/markdown, text/html"})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            table = parse_schemes(response.read().decode("utf-8", "ignore"))
+        if len(table) == 30 and table["team"].nunique() == 30:
+            table = table.set_index("team")
+            table.attrs["as_of"] = f"read from the site {datetime.now(ZoneInfo('Pacific/Honolulu')):%b %d, %I:%M %p} HST"
+            return table
+    except Exception:
+        pass
+    try:
+        table = pd.read_csv("nba_schemes.csv").set_index("team")
+    except Exception:
+        table = pd.DataFrame(columns=["scheme", "drop_score", "switch_score", "bigs_on_floor", "size_style"])
+    table.attrs["as_of"] = "from the saved copy dated 12/29/2026 (live update unavailable)"
+    return table
 
 
 def compare(games, teams, label, peers):
@@ -263,22 +299,28 @@ def compare(games, teams, label, peers):
 
 def style_tab(games, cur, opp, pos):
     st.subheader(f"Defensive schemes {opp} likes to run")
-    try:
-        schemes = pd.read_csv("nba_schemes.csv").set_index("team")
-    except Exception:
-        schemes = pd.DataFrame(columns=list(SCHEMES))
-    found = False
-    for column, label in SCHEMES.items():
-        values = pd.to_numeric(schemes.get(column), errors="coerce").dropna()
-        if opp not in values.index or len(values) < 9:
-            continue
-        found = True
-        rank = int(values.rank(ascending=False, method="min")[opp])
-        st.write(f"**{label}:** {values[opp]:g}% of the time, #{rank} of {len(values)} teams (1 = most)")
-        alike = (values - values[opp]).abs().drop(opp).sort_values().head(7).index.tolist() + [opp]
-        compare(games, alike, f"Teams with similar {label.lower()} use", cur[cur["pos"] == pos])
-    if not found:
-        st.info("Fill in nba_schemes.csv for this opponent and at least eight other teams to see scheme splits.")
+    schemes = load_schemes()
+    peers = cur[cur["pos"] == pos]
+    if opp not in schemes.index:
+        st.info("No scheme rating for this opponent.")
+    else:
+        team = schemes.loc[opp]
+        st.write(f"**{opp}: {team['scheme']}**, size style {team['size_style'].lower()} "
+                 f"({team['bigs_on_floor']:.2f} bigs on the floor)")
+
+        st.write("**Player averages by opponent scheme, this season**")
+        faced = games["opponent_team_abbreviation"].map(schemes["scheme"])
+        rows = [{"Scheme": name + (" (tonight's type)" if name == team["scheme"] else ""), "Games": len(group),
+                 **group[[*STATS, "FPTS"]].mean().round(1).rename(STATS)}
+                for name, group in games.groupby(faced)]
+        if rows:
+            show(pd.DataFrame(rows))
+        for column, label in [("drop_score", "drop"), ("switch_score", "switch")]:
+            alike = (schemes[column] - team[column]).abs().drop(opp).sort_values().head(7).index.tolist() + [opp]
+            st.write(f"**Teams with a similar {label} rating** ({opp}: {team[column]:+.2f}): {', '.join(alike)}")
+            compare(games, alike, f"Similar {label} rating", peers)
+    st.caption(f"Scheme ratings from [BankrollSZN]({SCHEME_SOURCE}), {schemes.attrs.get('as_of', '')}. "
+               "They are applied to every game this season, even if a team has since changed its approach.")
 
     st.subheader(f"Measured tendencies against position {pos} this season")
     st.caption("Calculated from box scores. Rank 1 = most per game. These describe results, not play calls.")
@@ -481,6 +523,12 @@ def matchup_summary(box, pid, opp, pos, team):
                          f"#{order.loc[opp, zone]:.0f} against position {pos}.")
     except Exception:
         lines.append("**Shooting:** shot data unavailable.")
+    schemes = load_schemes()
+    if opp in schemes.index:
+        kind = schemes.loc[opp, "scheme"]
+        same = season[season["opponent_team_abbreviation"].map(schemes["scheme"]) == kind]
+        result = f"{line(same)} in {len(same)} games against that type" if len(same) else "no games against that type yet"
+        lines.append(f"**Scheme:** {opp} is rated {kind.lower()}; {result}.")
     comps = similar(cur, pid, opp)
     if not comps.empty:
         lines.append(f"**Similar players:** {comps['Fantasy vs own avg'].mean():+.1f} fantasy points vs their own "
