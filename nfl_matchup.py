@@ -409,9 +409,9 @@ def best_matchups(sched, roster, stats):
     if week is None:
         st.info("No upcoming games on the schedule.")
         return
-    st.caption(f"Week {week}. Active players facing the defenses that allow the most PPR points to their "
-               "position. Rank 1 = easiest.")
-    cutoff = st.slider("Show matchups ranked up to", 1, 16, 3)
+    st.caption(f"Week {week}. Matchups ranked by PPR points the defense allows to the position. "
+               "1 = easiest, 32 = hardest.")
+    everyone = st.checkbox("Include backups", key="backups")
     avg = stats[stats["season"] == SEASON].groupby("player_id")["fantasy_points_ppr"].agg(["mean", "size"])
     try:
         inj = load_injuries()
@@ -420,18 +420,20 @@ def best_matchups(sched, roster, stats):
         status = {}
         st.warning("Injury report unavailable, so injured players may be listed.")
     starters = starting_qbs(sched, roster, status) | top_players(roster, stats, status)
-    for col, group in zip(st.tabs(OFFENSE), OFFENSE):
+    every_tab, *position_tabs = st.tabs(["All positions", *OFFENSE])
+    combined = []
+    for col, group in zip(position_tabs, OFFENSE):
         ranks = defense_ranks(stats, group)
         rows = []
         for r in roster[(roster["position"] == group) & (roster["status"] == "ACT")].itertuples():
-            if r.gsis_id not in starters:
+            if not everyone and r.gsis_id not in starters:
                 continue
             opp = opponents.get(r.team)
-            if opp not in ranks.index or ranks[opp] > cutoff or r.gsis_id not in avg.index:
+            if opp not in ranks.index or r.gsis_id not in avg.index:
                 continue
             if status.get(r.gsis_id) in ("Out", "Doubtful"):
                 continue
-            rows.append({"Matchup rank": ranks[opp], "Player": r.full_name, "Team": r.team, "Opponent": opp,
+            rows.append({"Matchup rank": ranks[opp], "Player": r.full_name, "Position": group, "Team": r.team, "Opponent": opp,
                          "PPR per game": round(avg.loc[r.gsis_id, "mean"], 1),
                          "Games": int(avg.loc[r.gsis_id, "size"]), "Injury": status.get(r.gsis_id, "")})
         with col:
@@ -439,7 +441,12 @@ def best_matchups(sched, roster, stats):
                 table = pd.DataFrame(rows).sort_values(["Matchup rank", "PPR per game"], ascending=[True, False])
                 st.dataframe(table, hide_index=True, width="stretch")
             else:
-                st.info("No players at this cutoff.")
+                st.info("No players to show.")
+        combined += rows
+    with every_tab:
+        if combined:
+            st.dataframe(pd.DataFrame(combined).sort_values(["Matchup rank", "PPR per game"], ascending=[True, False]),
+                         hide_index=True, width="stretch")
 
 
 def get_json(url, **params):

@@ -126,12 +126,13 @@ def best_matchups(box):
         return
     cur = box[box["season"] == SEASON]
     table = allowed(cur)
-    cutoff = st.slider("Show matchups ranked up to", 1, 15, 5)
-    st.caption(f"Games on {day}. Usual starters only. Rank 1 = easiest defense for the position.")
+    everyone = st.checkbox("Include bench players", key="bench")
+    st.caption(f"Games on {day}. 1 = easiest defense for the position, 30 = hardest.")
     out = set(injuries().query("Status == 'Out'")["Player"])
     latest = cur.groupby("athlete_id").tail(1)
-    for tab, pos, label in zip(st.tabs(["Guards", "Forwards", "Centers"]), "GFC",
-                               ["Guards", "Forwards", "Centers"]):
+    every_tab, *position_tabs = st.tabs(["All positions", "Guards", "Forwards", "Centers"])
+    combined = []
+    for tab, pos, label in zip(position_tabs, "GFC", ["Guards", "Forwards", "Centers"]):
         rank = ranks(table, pos)["FPTS"]
         rows = []
         for p in latest[latest["pos"] == pos].itertuples():
@@ -139,9 +140,9 @@ def best_matchups(box):
             games = cur[cur["athlete_id"] == p.athlete_id]
             usual_starter = games.tail(5)["starter"].astype(bool).sum() >= 3
             recent = (TODAY - p.game_date).days <= 14
-            if opp in rank.index and rank[opp] <= cutoff and usual_starter and recent \
+            if opp in rank.index and (everyone or usual_starter) and recent \
                     and p.athlete_display_name not in out:
-                rows.append({"Matchup rank": rank[opp], "Player": p.athlete_display_name,
+                rows.append({"Matchup rank": rank[opp], "Player": p.athlete_display_name, "Position": pos,
                              "Team": p.team_abbreviation, "Opponent": opp,
                              "Fantasy pts": round(games["FPTS"].mean(), 1),
                              "PTS": round(games["points"].mean(), 1)})
@@ -149,7 +150,11 @@ def best_matchups(box):
             if rows:
                 show(pd.DataFrame(rows).sort_values(["Matchup rank", "Fantasy pts"], ascending=[True, False]))
             else:
-                st.info(f"No {label.lower()} at this cutoff.")
+                st.info(f"No {label.lower()} to show.")
+        combined += rows
+    with every_tab:
+        if combined:
+            show(pd.DataFrame(combined).sort_values(["Matchup rank", "Fantasy pts"], ascending=[True, False]))
 
 
 @st.cache_data(ttl=3600)
