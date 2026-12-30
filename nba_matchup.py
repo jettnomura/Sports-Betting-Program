@@ -492,7 +492,7 @@ def matchup_summary(box, pid, opp, pos, team):
     status = report.loc[report["Player"] == name, "Status"]
     lines.append(f"**Health:** {status.iloc[0] if len(status) else 'not on the injury report'}. "
                  f"Teammates out: {', '.join(n for n in out if n != name) or 'none listed'}.")
-    st.markdown("\n".join(f"- {text}" for text in lines))
+    st.markdown(" ".join(t[0].upper() + t[1:] for t in (x.split(":** ", 1)[-1] for x in lines)))
 
 
 def player_page(box, pid):

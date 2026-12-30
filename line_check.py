@@ -191,3 +191,4 @@ def price_board(payloads):
                  hide_index=True, width="stretch")
     st.caption("Value compares the best price with the average of the books listed. Odds move quickly, "
                "so confirm a price before relying on it.")
+
