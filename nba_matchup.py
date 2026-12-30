@@ -451,6 +451,50 @@ def shot_chart(box, pid, opp, pos):
                        f"{per_game.loc[opp, zone]:.1f} pts", delta_color="off")
 
 
+def matchup_summary(box, pid, opp, pos, team):
+    st.subheader("Matchup summary")
+    cur = box[box["season"] == SEASON]
+    mine = box[box["athlete_id"] == pid]
+    season, history = mine[mine["season"] == SEASON], mine[mine["opponent_team_abbreviation"] == opp]
+    line = lambda g: f"{g['points'].mean():.1f} pts, {g['rebounds'].mean():.1f} reb, {g['assists'].mean():.1f} ast"
+    lines = []
+    rank = ranks(allowed(cur), pos)
+    if opp in rank.index:
+        lines.append(f"**Matchup:** against position {pos}, {opp} ranks #{rank.loc[opp, 'points']} in points, "
+                     f"#{rank.loc[opp, 'rebounds']} in rebounds and #{rank.loc[opp, 'assists']} in assists (1 = easiest).")
+    if len(season):
+        lines.append(f"**Form:** {line(season)} this season; {line(season.tail(5))} over the last 5.")
+    if len(history):
+        lines.append(f"**History:** {line(history)} in {len(history)} games vs {opp} since 2016.")
+    try:
+        shots = load_shots(SEASON)
+        own = shots[shots["athlete_id"] == pid]
+        joined = shots.merge(cur[["game_id", "athlete_id", "opponent_team_abbreviation", "pos"]],
+                             on=["game_id", "athlete_id"])
+        games = joined.groupby("opponent_team_abbreviation")["game_id"].nunique()
+        given = joined[joined["pos"] == pos].groupby(["opponent_team_abbreviation", "zone"])["points"].sum()
+        order = given.unstack(fill_value=0).div(games, axis=0).rank(ascending=False, method="min")
+        if len(own) and opp in order.index:
+            zone = own["zone"].mode().iloc[0]
+            lines.append(f"**Shooting:** {(own['zone'] == zone).mean():.0%} of his shots are in the {zone.lower()} "
+                         f"zone ({own.loc[own['zone'] == zone, 'made'].mean():.0%} made), where {opp} ranks "
+                         f"#{order.loc[opp, zone]:.0f} against position {pos}.")
+    except Exception:
+        lines.append("**Shooting:** shot data unavailable.")
+    comps = similar(cur, pid, opp)
+    if not comps.empty:
+        lines.append(f"**Similar players:** {comps['Fantasy vs own avg'].mean():+.1f} fantasy points vs their own "
+                     f"averages against {opp} ({len(comps)} games).")
+    report = injuries()
+    mates = set(cur.loc[cur["team_abbreviation"] == team, "athlete_display_name"])
+    out = report[report["Player"].isin(mates) & (report["Status"] == "Out")]["Player"]
+    name = mine["athlete_display_name"].iloc[-1]
+    status = report.loc[report["Player"] == name, "Status"]
+    lines.append(f"**Health:** {status.iloc[0] if len(status) else 'not on the injury report'}. "
+                 f"Teammates out: {', '.join(n for n in out if n != name) or 'none listed'}.")
+    st.markdown("\n".join(f"- {text}" for text in lines))
+
+
 def player_page(box, pid):
     mine = box[box["athlete_id"] == pid]
     cur = box[box["season"] == SEASON]
@@ -469,6 +513,7 @@ def player_page(box, pid):
     table = allowed(cur)
     rank = ranks(table, pos)
     with tabs[0]:
+        matchup_summary(box, pid, opp, pos, team)
         st.caption(f"What {opp} allows to position {pos} per game. 1 = easiest, 30 = toughest.")
         if opp in rank.index:
             for col, (key, label) in zip(st.columns(4), [("FPTS", "Fantasy pts"), ("points", "Points"),

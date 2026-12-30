@@ -313,6 +313,60 @@ def injuries_and_news(roster, player, group, opp, week):
         st.warning(f"News could not be loaded: {error}")
 
 
+def matchup_summary(stats, plays, roster, player, group, opp, week):
+    st.subheader("Matchup summary")
+    pid, team = player["gsis_id"], player["team"]
+    mine = stats[stats["player_id"] == pid].sort_values(["season", "week"])
+    season, history = mine[mine["season"] == SEASON], mine[mine["opponent_team"] == opp]
+    lines = []
+    if group in OFFENSE:
+        ranks = defense_ranks(stats, group)
+        if opp in ranks.index:
+            lines.append(f"**Matchup:** {opp} ranks #{ranks[opp]} of {len(ranks)} against {group}s (1 = easiest).")
+        points = season["fantasy_points_ppr"]
+        if len(points):
+            lines.append(f"**Form:** {points.mean():.1f} PPR per game this season, {points.tail(3).mean():.1f} over the last 3.")
+        if len(history):
+            lines.append(f"**History:** {history['fantasy_points_ppr'].mean():.1f} PPR across {len(history)} games vs {opp} since 2016.")
+
+        # Most-used look against this position, and how the player has done against it
+        ids = set(stats.loc[stats["group"] == group, "player_id"])
+        passer = plays["passer_player_id"].fillna(plays["rusher_player_id"])
+        is_mine = (passer == pid) & (plays["qb_dropback"] == 1) if group == "QB" else plays["receiver_player_id"] == pid
+        theirs = passer.isin(ids) if group == "QB" else plays["receiver_player_id"].isin(ids)
+        for dim in ["Coverage", "Blitz"]:
+            d = plays[theirs & plays[dim].notna()]
+            d = d[(d["season"] == d["season"].max()) & (d["defteam"] == opp)]
+            if d.empty:
+                continue
+            look = "Blitz" if dim == "Blitz" else d[dim].mode().iloc[0]
+            rate = (d[dim] == look).mean()
+            faced = plays[is_mine & (plays[dim] == look) & (plays["season"] >= SEASON - 1)]
+            result = (f"the player averages {faced['yards_gained'].mean():.1f} yards and "
+                      f"{faced['epa'].mean():.2f} EPA on {len(faced)} plays against it since {SEASON - 1}"
+                      if len(faced) else "the player has no recent plays against it")
+            lines.append(f"**{dim}:** {opp} used {look.replace('_', ' ').title()} {rate:.0%} of the time; {result}.")
+        comps = similar(stats, pid, group, opp)
+        if comps is not None and not comps.empty:
+            lines.append(f"**Similar players:** {comps['vs own avg'].mean():+.1f} PPR vs their own averages "
+                         f"against {opp} ({len(comps)} games).")
+    else:
+        lines.append(f"**Sample:** {len(season)} games this season and {len(history)} against {opp} since 2016.")
+    try:
+        inj = load_injuries()
+        if week is not None:
+            inj = inj[inj["week"] == week]
+        own = inj[inj["gsis_id"] == pid]
+        out = inj[(inj["team"] == team) & inj["report_status"].isin(["Out", "Doubtful"])
+                  & inj["position"].isin([player["position"], "QB"]) & (inj["gsis_id"] != pid)]
+        status = own["report_status"].dropna()
+        lines.append(f"**Health:** {status.iloc[0] if len(status) else 'no game status listed'}. "
+                     f"Key teammates out or doubtful: {', '.join(out['full_name']) or 'none listed'}.")
+    except Exception:
+        lines.append("**Health:** injury report unavailable.")
+    st.markdown("\n".join(f"- {line}" for line in lines))
+
+
 def box(frame, group):
     cols = ["season", "week", "season_type", "team", "opponent_team"] + COLS[group]
     if group in OFFENSE:
@@ -600,6 +654,8 @@ def main():
         week = None if games.empty else int(games["week"].min())
         injuries_and_news(roster, player, group, opp, week)
     with tabs[0]:
+        matchup_summary(stats, plays, roster, player, group, opp,
+                        None if games.empty else int(games["week"].min()))
         difficulty(stats, plays, group, opp)
     with tabs[1]:
         since = st.slider("Player stats from season", HISTORY_START, SEASON, HISTORY_START, key=f"since_{pid}")
