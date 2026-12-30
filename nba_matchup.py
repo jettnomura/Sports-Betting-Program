@@ -47,6 +47,31 @@ def fetch(url):
         return response.read()
 
 
+def five_positions(box):
+    """PG, SG, SF, PF or C. Uses the listed position when it is specific, otherwise estimates it:
+    guards with more assists per minute are PGs, forwards with more rebounds per minute are PFs."""
+    listed = box["athlete_position_abbreviation"].astype(str).str.upper()
+    totals = box.assign(listed=listed).groupby(["season", "athlete_id"]).agg(
+        listed=("listed", "last"), minutes=("minutes", "sum"),
+        assists=("assists", "sum"), rebounds=("rebounds", "sum"))
+    group = totals["listed"].str[-1].where(lambda g: g.isin(["G", "F", "C"]), "F")
+    pos = group.replace({"G": "SG", "F": "SF"})
+    # Medians come from regular contributors so deep bench players do not skew them
+    for letter, stat, high in [("G", "assists", "PG"), ("F", "rebounds", "PF")]:
+        rate = (totals[stat] / totals["minutes"]).where(group == letter)
+        middle = rate.where(totals["minutes"] >= 200).groupby(level="season").transform("median")
+        middle = middle.fillna(rate.groupby(level="season").transform("median"))
+        pos = pos.mask((group == letter) & (rate >= middle), high)
+    pos = pos.where(~totals["listed"].isin(["PG", "SG", "SF", "PF", "C"]), totals["listed"])
+    try:  # Optional manual corrections: columns player,pos
+        fixes = pd.read_csv("nba_positions.csv").set_index("player")["pos"]
+    except Exception:
+        fixes = pd.Series(dtype=object)
+    result = pd.Series(pos.reindex(pd.MultiIndex.from_frame(box[["season", "athlete_id"]])).to_numpy(),
+                       index=box.index)
+    return box["athlete_display_name"].map(fixes).fillna(result)
+
+
 @st.cache_resource(ttl=10800, show_spinner="Loading box scores since 2016 (first run takes a while)...")
 def load_box():
     keep = ["game_id", "season_type", "athlete_id", "athlete_display_name", "athlete_position_abbreviation",
@@ -61,8 +86,7 @@ def load_box():
         box[c] = pd.to_numeric(box[c], errors="coerce")
     box = box[box["minutes"] > 0]
     box["game_date"] = pd.to_datetime(box["game_date"]).dt.date
-    box["pos"] = box["athlete_position_abbreviation"].astype(str).str[-1].where(
-        lambda p: p.isin(["G", "F", "C"]), "F")
+    box["pos"] = five_positions(box)
     box["FPTS"] = (box["points"] + 1.2 * box["rebounds"] + 1.5 * box["assists"]
                    + 3 * box["steals"] + 3 * box["blocks"] - box["turnovers"])
     return box.sort_values("game_date")
@@ -131,9 +155,9 @@ def best_matchups(box):
     st.caption(f"Games on {day}. 1 = easiest defense for the position, 30 = hardest.")
     out = set(injuries().query("Status == 'Out'")["Player"])
     latest = cur.groupby("athlete_id").tail(1)
-    every_tab, *position_tabs = st.tabs(["All positions", "Guards", "Forwards", "Centers"])
+    every_tab, *position_tabs = st.tabs(["All positions", "PG", "SG", "SF", "PF", "C"])
     combined = []
-    for tab, pos, label in zip(position_tabs, "GFC", ["Guards", "Forwards", "Centers"]):
+    for tab, pos in zip(position_tabs, ["PG", "SG", "SF", "PF", "C"]):
         rank = ranks(table, pos)["FPTS"]
         rows = []
         for p in latest[latest["pos"] == pos].itertuples():
@@ -151,7 +175,7 @@ def best_matchups(box):
             if rows:
                 show(pd.DataFrame(rows).sort_values(["Matchup rank", "Fantasy pts"], ascending=[True, False]))
             else:
-                st.info(f"No {label.lower()} to show.")
+                st.info(f"No {pos}s to show.")
         combined += rows
     with every_tab:
         if combined:
@@ -435,6 +459,33 @@ def draw_shots(shots, league):
                    "Red: below. Gray: no attempts.")
 
 
+def allowed_map(shots, team_games, opp, title):
+    """Points per game the opponent gives up in each zone, ranked against every team."""
+    ids = zone_ids(shots["coordinate_x_raw"], shots["coordinate_y_raw"], shots["zone"] == "3-pointers")
+    totals = shots.assign(spot=ids).groupby(["opponent_team_abbreviation", "spot"])["points"].sum()
+    per_game = totals.unstack(fill_value=0).reindex(index=team_games.index, columns=range(len(SPOTS)),
+                                                    fill_value=0).div(team_games, axis=0)
+    order = per_game.rank(ascending=False, method="min").astype(int)
+    teams = len(per_game)
+    colors = ["#76b947" if r <= teams / 3 else "#e8694a" if r > 2 * teams / 3 else "#f2d44e"
+              for r in order.loc[opp]]
+    xs, ys = np.linspace(0, 50, 1000), np.linspace(-5.25, 42, 945)
+    grid = zone_ids(*np.meshgrid(xs, ys))
+    fig, ax = plt.subplots(figsize=(7, 6.6))
+    ax.imshow(grid, extent=(0, 50, -5.25, 42), origin="lower", cmap=ListedColormap(colors),
+              vmin=-0.5, vmax=len(SPOTS) - 0.5, interpolation="nearest")
+    ax.contour(xs, ys, grid, levels=np.arange(len(SPOTS)) + 0.5, colors="#222222", linewidths=0.8)
+    court(ax)
+    ax.set_ylim(42, -5.25)
+    for z, (px, py) in enumerate(SPOTS):
+        ax.text(px, py, f"{per_game.loc[opp, z]:.1f}\n#{order.loc[opp, z]}", ha="center", va="center",
+                color="white", fontsize=8 if z in (9, 10) else 10,
+                bbox={"boxstyle": "round", "facecolor": "#555555", "alpha": 0.85, "edgecolor": "none"})
+    ax.set_title(title)
+    fig.tight_layout()
+    return fig
+
+
 def shot_chart(box, pid, opp, pos):
     year = st.selectbox("Shot chart season", list(range(SEASON, FIRST - 1, -1)),
                         format_func=lambda y: f"{y - 1}-{str(y)[2:]}", key=f"shots_{pid}")
@@ -491,6 +542,15 @@ def shot_chart(box, pid, opp, pos):
         if zone in per_game:
             col.metric(zone, f"#{order.loc[opp, zone]} of {len(order)}",
                        f"{per_game.loc[opp, zone]:.1f} pts", delta_color="off")
+
+    st.subheader(f"Where {opp} gives up points")
+    st.caption("Points per game in each zone this season, with rank below. Green: top third (gives up "
+               "the most). Yellow: middle. Red: bottom third.")
+    for col, data, title in zip(st.columns(2), [joined, joined[joined["pos"] == pos]],
+                                ["To all players", f"To {pos}s"]):
+        fig = allowed_map(data, team_games, opp, title)
+        col.pyplot(fig)
+        plt.close(fig)
 
 
 def matchup_summary(box, pid, opp, pos, team):
