@@ -20,12 +20,14 @@ def tile(column, label, values, line, side):
         f"<div style='font-size:.75rem'>{small}</div></div>", unsafe_allow_html=True)
 
 
-def full_log(games, usable, stat, line, opp, opp_column, when, season, key):
+def full_log(games, usable, stat, line, opp, opp_column, when, season, key, charted):
     """Every game in the chosen group with its box score."""
-    st.write("**Full game log**")
-    choice = st.radio("Games to list", [f"All vs {opp}", "All this season", "All since 2016"],
+    st.write("**Box scores**")
+    choice = st.radio("Games to list", ["Games in the chart", f"All vs {opp}", "All this season", "All since 2016"],
                       horizontal=True, key=f"log_{key}")
-    if choice == f"All vs {opp}":
+    if choice == "Games in the chart":
+        chosen = charted
+    elif choice == f"All vs {opp}":
         chosen = games[games[opp_column] == opp]
     elif choice == "All this season":
         chosen = games[games["season"] == season]
@@ -98,7 +100,7 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
     shown = samples[view].head(30).iloc[::-1]  # oldest on the left
     if shown.empty:
         st.info("No games in this sample.")
-        full_log(games, usable, stat, line, opp, opp_column, when, season, key)
+        full_log(games, usable, stat, line, opp, opp_column, when, season, key, shown)
         return
     data = pd.DataFrame({
         "Game": range(len(shown)),
@@ -117,12 +119,12 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
         tooltip=["When", "Opponent", stat, "Result"])
     rule = alt.Chart(pd.DataFrame({"line": [line]})).mark_rule(strokeDash=[6, 4], size=2, color="#9ca3af").encode(y="line:Q")
     st.altair_chart(bars + rule, width="stretch")
+    full_log(games, usable, stat, line, opp, opp_column, when, season, key, shown.iloc[::-1])
     a, b, c = st.columns(3)
     a.metric("Average", f"{shown['Value'].mean():.1f}")
     b.metric("Median", f"{shown['Value'].median():.1f}")
     c.metric("Line", f"{line:g}")
     st.caption("Past results, not the chance of hitting next game. Games the player missed are not counted.")
-    full_log(games, usable, stat, line, opp, opp_column, when, season, key)
 
 
 def without_teammates(everyone, pid, team, season, stats, cols, key):
