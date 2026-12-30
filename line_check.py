@@ -20,6 +20,38 @@ def tile(column, label, values, line, side):
         f"<div style='font-size:.75rem'>{small}</div></div>", unsafe_allow_html=True)
 
 
+def full_log(games, usable, stat, line, opp, opp_column, when, season, key):
+    """Every game in the chosen group with its box score."""
+    st.write("**Full game log**")
+    choice = st.radio("Games to list", [f"All vs {opp}", "All this season", "All since 2016"],
+                      horizontal=True, key=f"log_{key}")
+    if choice == f"All vs {opp}":
+        chosen = games[games[opp_column] == opp]
+    elif choice == "All this season":
+        chosen = games[games["season"] == season]
+    else:
+        chosen = games
+    if chosen.empty:
+        st.info("No games to show.")
+        return
+
+    log = chosen[[*when, opp_column]].rename(columns={"season": "Season", "week": "Week", "game_date": "Date",
+                                                     opp_column: "Opponent"})
+    log[stat] = chosen["Value"]
+    log["Result"] = ["Over" if v > line else "Under" if v < line else "Push" for v in chosen["Value"]]
+    for column, label in [("home_away", "Home/Away"), ("minutes", "Minutes"),
+                          ("field_goals_made", "FGM"), ("field_goals_attempted", "FGA"),
+                          ("attempts", "Pass attempts"), ("targets", "Targets")]:
+        if column in chosen:
+            log[label] = chosen[column]
+    # Every single stat the player has recorded in these games
+    for label, parts in usable.items():
+        if len(parts) == 1 and label not in log and chosen[parts[0]].fillna(0).any():
+            log[label] = chosen[parts[0]]
+    st.caption(f"{len(log)} games, newest first.")
+    st.dataframe(log, hide_index=True, width="stretch")
+
+
 def line_checker(games, stats, season, opp, opp_column, when, key):
     """games: one row per game played. stats: {label: [columns to add up]}. when: columns giving game order."""
     usable = {label: cols for label, cols in stats.items() if set(cols) <= set(games.columns)}
@@ -66,6 +98,7 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
     shown = samples[view].head(30).iloc[::-1]  # oldest on the left
     if shown.empty:
         st.info("No games in this sample.")
+        full_log(games, usable, stat, line, opp, opp_column, when, season, key)
         return
     data = pd.DataFrame({
         "Game": range(len(shown)),
@@ -89,6 +122,7 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
     b.metric("Median", f"{shown['Value'].median():.1f}")
     c.metric("Line", f"{line:g}")
     st.caption("Past results, not the chance of hitting next game. Games the player missed are not counted.")
+    full_log(games, usable, stat, line, opp, opp_column, when, season, key)
 
 
 def without_teammates(everyone, pid, team, season, stats, cols, key):
