@@ -364,7 +364,7 @@ def matchup_summary(stats, plays, roster, player, group, opp, week):
                      f"Key teammates out or doubtful: {', '.join(out['full_name']) or 'none listed'}.")
     except Exception:
         lines.append("**Health:** injury report unavailable.")
-    st.markdown(" ".join(t[0].upper() + t[1:] for t in (x.split(":** ", 1)[-1] for x in lines)))
+    st.markdown("\n".join(f"- {line}" for line in lines))
 
 
 def box(frame, group):
