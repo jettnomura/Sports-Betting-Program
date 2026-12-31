@@ -1,4 +1,5 @@
 """Shared prop line checker used by the NFL and NBA pages."""
+import re
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -314,7 +315,20 @@ def betting_headlines(sport):
     return sorted(found.values(), reverse=True)[:15]
 
 
-def popular_bets(sport):
+def summarize_bets(headlines, players):
+    """Players named most often, and headlines that state a specific pick."""
+    titles = [title for _, title, _ in headlines]
+    counts = {}
+    for name in set(players):
+        pattern = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+        mentions = sum(bool(pattern.search(t)) for t in titles)
+        if mentions:
+            counts[name] = mentions
+    pick = re.compile(r"\b(over|under)\s+\d+(\.\d+)?|\b\d+\+|anytime (td|touchdown)", re.IGNORECASE)
+    return sorted(counts.items(), key=lambda c: (-c[1], c[0]))[:8], [t for t in titles if pick.search(t)]
+
+
+def popular_bets(sport, players):
     st.caption(f"{sport} articles from the past day. Open one to see which bets it reports as popular. "
                "Some are writers' picks rather than what people are actually betting.")
     try:
@@ -324,6 +338,20 @@ def popular_bets(sport):
         return
     if not headlines:
         st.info("Nothing posted in the past day.")
+        return
+    named, picks = summarize_bets(headlines, players)
+    st.subheader("Today's summary")
+    if named:
+        st.write("**Most mentioned players:** " + ", ".join(f"{name} ({n})" for name, n in named))
+    if picks:
+        st.write("**Picks named in headlines:**")
+        for title in picks[:8]:
+            st.write("- " + title.replace("$", "\\$"))
+    if not named and not picks:
+        st.write("Today's headlines don't name specific players or picks. Open the articles below.")
+    st.caption("Built from headlines only, so it misses picks inside the articles. A mention is not a "
+               "recommendation, and the pick may say to avoid it.")
+    st.subheader("Articles")
     for _, title, link in headlines:
         safe = title.replace("[", "(").replace("]", ")").replace("$", "\\$")
         st.markdown(f"- [{safe}]({link})")

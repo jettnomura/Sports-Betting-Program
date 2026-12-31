@@ -664,7 +664,7 @@ def main():
             st.rerun()
         matchups, props, popular = st.tabs(["Best matchups", "Prop lines", "Popular bets"])
         with popular:
-            popular_bets("NFL")
+            popular_bets("NFL", roster["full_name"].dropna())
         with matchups:
             best_matchups(sched, roster, stats)
         with props:
