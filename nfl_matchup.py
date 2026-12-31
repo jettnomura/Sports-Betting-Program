@@ -69,6 +69,27 @@ def pdf(frame):
     return frame.to_pandas()
 
 
+def add_snaps(stats):
+    """Add 'Snap %': offense, defense or special teams share depending on the player."""
+    try:
+        cols = ["season", "week", "pfr_player_id", "offense_pct", "defense_pct", "st_pct"]
+        snaps = pd.concat([pdf(nfl.load_snap_counts([year]).select(cols))
+                           for year in range(HISTORY_START, SEASON + 1)], ignore_index=True)
+        ids = pdf(nfl.load_players()).dropna(subset=["gsis_id", "pfr_id"])[["gsis_id", "pfr_id"]]
+        snaps = snaps.merge(ids.drop_duplicates("pfr_id"), left_on="pfr_player_id", right_on="pfr_id")
+        snaps = snaps.drop_duplicates(["gsis_id", "season", "week"])
+        stats = stats.merge(snaps[["gsis_id", "season", "week", "offense_pct", "defense_pct", "st_pct"]],
+                            left_on=["player_id", "season", "week"], right_on=["gsis_id", "season", "week"],
+                            how="left")
+        share = stats["offense_pct"].where(stats["group"] != "DEF", stats["defense_pct"])
+        share = share.where(stats["group"] != "K", stats["st_pct"])
+        return stats.assign(**{"Snap %": (100 * share).round()}).drop(
+            columns=["gsis_id", "offense_pct", "defense_pct", "st_pct"])
+    except Exception as error:
+        st.warning(f"Snap counts could not be loaded: {error}")
+        return stats.assign(**{"Snap %": float("nan")})
+
+
 @st.cache_data(ttl=3600, show_spinner="Loading schedule, rosters and box scores...")
 def load_core():
     sched = pdf(nfl.load_schedules([SEASON]))
@@ -76,6 +97,7 @@ def load_core():
     stats = pdf(nfl.load_player_stats(list(range(HISTORY_START, SEASON + 1)), summary_level="week"))
     stats["group"] = stats["position_group"].where(stats["position_group"].isin(OFFENSE), "DEF")
     stats.loc[stats["position"] == "K", "group"] = "K"
+    stats = add_snaps(stats)
     return sched, roster, stats
 
 
@@ -116,6 +138,33 @@ def load_plays():
     plays["Coverage"] = plays["defense_coverage_type"].replace("", np.nan)
     plays["Man/zone"] = plays["defense_man_zone_type"].replace("", np.nan)
     return plays
+
+
+@st.cache_data(ttl=21600, max_entries=50, show_spinner="Counting pass-play snaps...")
+def route_share(pid):
+    """'Route %': share of the player's offensive snaps that were pass plays, by game.
+
+    Built from on-field player lists, so a snap spent pass blocking still counts.
+    """
+    flags = load_plays()[["game_id", "play_id", "qb_dropback"]]
+    frames = []
+    for year in range(HISTORY_START, SEASON + 1):
+        try:
+            part = load_seasons(nfl.load_participation, [year], ["nflverse_game_id", "play_id", "offense_players"])
+        except Exception:
+            continue  # this season has not been released
+        frames.append(part[part["offense_players"].astype(str).str.contains(pid, regex=False)])
+    empty = pd.DataFrame(columns=["season", "week", "Route %"])
+    if not frames:
+        return empty
+    on_field = pd.concat(frames).rename(columns={"nflverse_game_id": "game_id"})
+    on_field = on_field.merge(flags, on=["game_id", "play_id"])
+    if on_field.empty:
+        return empty
+    ids = on_field["game_id"].str.split("_", expand=True)
+    on_field = on_field.assign(season=ids[0].astype(int), week=ids[1].astype(int))
+    share = on_field.groupby(["season", "week"])["qb_dropback"].mean()
+    return (100 * share).round().rename("Route %").reset_index()
 
 
 def rank_table(values, hardest_is_low):
@@ -383,7 +432,7 @@ def matchup_summary(stats, plays, roster, player, group, opp, week):
 
 
 def box(frame, group):
-    cols = ["season", "week", "season_type", "team", "opponent_team"] + COLS[group]
+    cols = ["season", "week", "season_type", "team", "opponent_team", "Snap %", "Route %"] + COLS[group]
     if group in OFFENSE:
         cols.append("fantasy_points_ppr")
     cols = [c for c in cols if c in frame.columns]
@@ -407,6 +456,7 @@ def similar(stats, pid, group, opp, n=8):
         games = cur[cur["player_id"] == other]
         for _, g in games[games["opponent_team"] == opp].iterrows():
             row = {"Player": g["player_display_name"], "Similarity": round(100 / (1 + d)), "Week": g["week"]}
+            row["Snap %"] = g.get("Snap %")
             row.update({c: g[c] for c in COLS[group] if c in g})
             if group in OFFENSE:
                 row["PPR"] = g["fantasy_points_ppr"]
@@ -645,6 +695,8 @@ def main():
         return
 
     plays = load_plays()
+    routes = route_share(pid).astype({"season": int, "week": int})
+    mine = mine.merge(routes, on=["season", "week"], how="left")
     try:
         inj = load_injuries()
         own = inj[inj["gsis_id"] == pid].sort_values("week").tail(1)
@@ -656,7 +708,7 @@ def main():
         pass  # the Injuries tab shows the error
     tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news", "Prop line", "Without teammates"])
     with tabs[7]:
-        without_teammates(stats, pid, team, SEASON, PROP_STATS,
+        without_teammates(stats[stats["team"] == team].merge(routes, on=["season", "week"], how="left"), pid, team, SEASON, PROP_STATS,
                           ("player_id", "player_display_name", "team", "week"), pid)
     with tabs[6]:
         ordered = dict(sorted(PROP_STATS.items(), key=lambda item: item[0] != FIRST_STAT[group]))

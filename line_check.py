@@ -41,7 +41,7 @@ def full_log(games, usable, stat, line, opp, opp_column, when, season, key, char
                                                      opp_column: "Opponent"})
     log[stat] = chosen["Value"]
     log["Result"] = ["Over" if v > line else "Under" if v < line else "Push" for v in chosen["Value"]]
-    for column, label in [("home_away", "Home/Away"), ("minutes", "Minutes"),
+    for column, label in [("home_away", "Home/Away"), ("minutes", "Minutes"), ("Snap %", "Snap %"), ("Route %", "Route %"),
                           ("field_goals_made", "FGM"), ("field_goals_attempted", "FGA"),
                           ("attempts", "Pass attempts"), ("targets", "Targets")]:
         if column in chosen:
@@ -237,7 +237,7 @@ def without_teammates(everyone, pid, team, season, stats, cols, key):
         date = "game_date" if "game_date" in out_games else "week"
         opponent = "opponent_team_abbreviation" if "opponent_team_abbreviation" in out_games else "opponent_team"
         log = out_games.sort_values(["season", date], ascending=False)
-        table = log[[c for c in ("season", date, opponent, "minutes") if c in log]].rename(
+        table = log[[c for c in ("season", date, opponent, "minutes", "Snap %", "Route %") if c in log]].rename(
             columns={"season": "Season", "game_date": "Date", "week": "Week", opponent: "Opponent",
                      "minutes": "Minutes"})
         for stat, parts in stats.items():
