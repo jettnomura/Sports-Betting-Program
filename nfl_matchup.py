@@ -319,6 +319,15 @@ def injuries_and_news(roster, player, group, opp, week):
         st.warning(f"News could not be loaded: {error}")
 
 
+def averages(games, group):
+    """Per-game yards, catches (completions for QBs) and PPR points."""
+    parts = {"QB": [("passing_yards", "pass yards"), ("completions", "completions"), ("rushing_yards", "rush yards")],
+             "RB": [("rushing_yards", "rush yards"), ("receiving_yards", "receiving yards"), ("receptions", "receptions")]}
+    stats = parts.get(group, [("receiving_yards", "receiving yards"), ("receptions", "receptions")])
+    text = [f"{games[column].fillna(0).mean():.1f} {label}" for column, label in stats]
+    return ", ".join(text + [f"{games['fantasy_points_ppr'].mean():.1f} PPR"])
+
+
 def matchup_summary(stats, plays, roster, player, group, opp, week):
     st.subheader("Matchup summary")
     pid, team = player["gsis_id"], player["team"]
@@ -329,11 +338,11 @@ def matchup_summary(stats, plays, roster, player, group, opp, week):
         ranks = defense_ranks(stats, group)
         if opp in ranks.index:
             lines.append(f"**Matchup:** {opp} ranks #{ranks[opp]} of {len(ranks)} against {group}s (1 = easiest).")
-        points = season["fantasy_points_ppr"]
-        if len(points):
-            lines.append(f"**Form:** {points.mean():.1f} PPR per game this season, {points.tail(3).mean():.1f} over the last 3.")
+        if len(season):
+            lines.append(f"**Form (per game):** {averages(season, group)} this season.")
+            lines.append(f"**Last 3 (per game):** {averages(season.tail(3), group)}.")
         if len(history):
-            lines.append(f"**History:** {history['fantasy_points_ppr'].mean():.1f} PPR across {len(history)} games vs {opp} since 2016.")
+            lines.append(f"**History (per game):** {averages(history, group)} across {len(history)} games vs {opp} since 2016.")
 
         # Most-used look against this position, and how the player has done against it
         ids = set(stats.loc[stats["group"] == group, "player_id"])
