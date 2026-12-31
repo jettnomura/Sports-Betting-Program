@@ -142,7 +142,7 @@ def load_plays():
 
 @st.cache_data(ttl=21600, max_entries=50, show_spinner="Counting pass-play snaps...")
 def route_share(pid):
-    """'Route %': share of the player's offensive snaps that were pass plays, by game.
+    """'Routes': pass plays the player was on the field for, by game.
 
     Built from on-field player lists, so a snap spent pass blocking still counts.
     """
@@ -154,7 +154,7 @@ def route_share(pid):
         except Exception:
             continue  # this season has not been released
         frames.append(part[part["offense_players"].astype(str).str.contains(pid, regex=False)])
-    empty = pd.DataFrame(columns=["season", "week", "Route %"])
+    empty = pd.DataFrame(columns=["season", "week", "Routes"])
     if not frames:
         return empty
     on_field = pd.concat(frames).rename(columns={"nflverse_game_id": "game_id"})
@@ -163,8 +163,8 @@ def route_share(pid):
         return empty
     ids = on_field["game_id"].str.split("_", expand=True)
     on_field = on_field.assign(season=ids[0].astype(int), week=ids[1].astype(int))
-    share = on_field.groupby(["season", "week"])["qb_dropback"].mean()
-    return (100 * share).round().rename("Route %").reset_index()
+    count = on_field.groupby(["season", "week"])["qb_dropback"].sum()
+    return count.round().rename("Routes").reset_index()
 
 
 def rank_table(values, hardest_is_low):
@@ -432,7 +432,7 @@ def matchup_summary(stats, plays, roster, player, group, opp, week):
 
 
 def box(frame, group):
-    cols = ["season", "week", "season_type", "team", "opponent_team", "Snap %", "Route %"] + COLS[group]
+    cols = ["season", "week", "season_type", "team", "opponent_team", "Snap %", "Routes"] + COLS[group]
     if group in OFFENSE:
         cols.append("fantasy_points_ppr")
     cols = [c for c in cols if c in frame.columns]
