@@ -57,11 +57,21 @@ def full_log(games, usable, stat, line, opp, opp_column, when, season, key, char
 def verdict(games, parts, line, side, season, opp, opp_column, peers, game_column, notes, key):
     """A rough rating of the bet from past results, the matchup and the odds offered."""
     st.subheader("Is this a good bet?")
-    odds = st.number_input("Odds offered (American, such as -110 or 120)", value=-110, step=5, key=f"odds_{key}")
-    if -100 < odds < 100:
-        st.info("American odds are -100 or lower, or +100 or higher.")
-        return
-    needed = -odds / (-odds + 100) if odds < 0 else 100 / (odds + 100)
+    kind = st.radio("Odds format", ["American", "Multiplier", "Percent"], horizontal=True, key=f"kind_{key}")
+    if kind == "American":
+        odds = st.number_input("Odds offered, such as -110 or 120", value=-110, step=5, key=f"odds_{key}")
+        if -100 < odds < 100:
+            st.info("American odds are -100 or lower, or +100 or higher.")
+            return
+        needed = -odds / (-odds + 100) if odds < 0 else 100 / (odds + 100)
+    elif kind == "Multiplier":
+        payout = st.number_input("Total payout per 1 staked, such as 1.89", min_value=1.01, value=1.89,
+                                 step=0.01, key=f"multi_{key}")
+        needed = 1 / payout
+    else:
+        percent = st.number_input("Implied chance shown for your pick, such as 55", min_value=1.0,
+                                  max_value=99.0, value=52.4, step=0.5, key=f"pct_{key}")
+        needed = percent / 100
     current = games[games["season"] == season]
     if len(current) < 8:
         st.info("Not enough games this season to rate this bet (at least 8 needed).")
