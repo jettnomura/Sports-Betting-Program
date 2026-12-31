@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import line_checker, price_board, without_teammates
+from line_check import popular_bets, line_checker, price_board, without_teammates
 
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
 SEASON = TODAY.year + (TODAY.month >= 9)  # 2027 means 2026-27
@@ -700,7 +700,9 @@ def main():
     if choice:
         st.session_state["nba_pid"] = choice
         st.rerun()
-    matchups, props = st.tabs(["Best matchups", "Prop lines"])
+    matchups, props, popular = st.tabs(["Best matchups", "Prop lines", "Popular bets"])
+    with popular:
+        popular_bets("NBA")
     with matchups:
         best_matchups(box)
     with props:

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import line_checker, price_board, without_teammates
+from line_check import popular_bets, line_checker, price_board, without_teammates
 
 os.environ["NFLREADPY_CACHE"] = "off"
 import nflreadpy as nfl
@@ -662,7 +662,9 @@ def main():
         if choice:
             st.session_state["pid"] = choice
             st.rerun()
-        matchups, props = st.tabs(["Best matchups", "Prop lines"])
+        matchups, props, popular = st.tabs(["Best matchups", "Prop lines", "Popular bets"])
+        with popular:
+            popular_bets("NFL")
         with matchups:
             best_matchups(sched, roster, stats)
         with props:

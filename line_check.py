@@ -1,4 +1,9 @@
 """Shared prop line checker used by the NFL and NBA pages."""
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -292,3 +297,34 @@ def price_board(payloads):
     st.caption("Value compares the best price with the average of the books listed. Odds move quickly, "
                "so confirm a price before relying on it.")
 
+
+
+@st.cache_data(ttl=1800, show_spinner="Looking for today's popular bets...")
+def betting_headlines(sport):
+    """Past day's articles on public betting and popular props, newest first, from Google News."""
+    found = {}
+    for topic in ("public betting percentages", "most bet player props", "popular player props today"):
+        query = urllib.parse.quote(f"{sport} {topic} when:1d")
+        request = urllib.request.Request(f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en",
+                                         headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            for item in ET.fromstring(response.read()).findall("./channel/item")[:10]:
+                title = item.findtext("title")
+                found[title] = (parsedate_to_datetime(item.findtext("pubDate")), title, item.findtext("link"))
+    return sorted(found.values(), reverse=True)[:15]
+
+
+def popular_bets(sport):
+    st.caption(f"{sport} articles from the past day. Open one to see which bets it reports as popular. "
+               "Some are writers' picks rather than what people are actually betting.")
+    try:
+        headlines = betting_headlines(sport)
+    except Exception as error:
+        st.warning(f"Headlines could not be loaded: {error}")
+        return
+    if not headlines:
+        st.info("Nothing posted in the past day.")
+    for _, title, link in headlines:
+        safe = title.replace("[", "(").replace("]", ")").replace("$", "\\$")
+        st.markdown(f"- [{safe}]({link})")
+    st.caption("Popular does not mean likely to win.")
