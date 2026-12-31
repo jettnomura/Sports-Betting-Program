@@ -241,6 +241,12 @@ def target_share(plays, pid, team, opp, since, position_ids):
             rows.append({dim: look, f"{opp} usage at this position %": round(rate * 100, 1),
                          "Player targets": got, "Team targets": len(faced),
                          "Target share": f"{got / len(faced):.1%}" if len(faced) else "No throws"})
+        if not any(row["Team targets"] for row in rows):
+            seasons = ", ".join(str(int(y)) for y in sorted(pool["season"].unique()))
+            st.info(f"No {dim.lower()} table: none of the counted throws ({seasons}) have {dim.lower()} "
+                    f"charted. Coverage for {SEASON} isn't released until after the season. Unchecking the "
+                    "quarterback box or moving the season slider back may add older throws.")
+            continue
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption(f"Coverage covers seasons through {SEASON - 1}; blitz data runs 2022 to {SEASON}. "
                "Check the team targets count before trusting a percentage.")
@@ -649,7 +655,24 @@ def main():
         homes = set(zip(schedules["season"], schedules["week"], schedules["home_team"]))
         located = mine.assign(home_away=["home" if k in homes else "away"
                                          for k in zip(mine["season"], mine["week"], mine["team"])])
-        line_checker(located, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid)
+        notes = []
+        try:
+            inj = load_injuries()
+            if not games.empty:
+                inj = inj[inj["week"] == games["week"].min()]
+            status = inj.loc[inj["gsis_id"] == pid, "report_status"].dropna()
+            if len(status):
+                notes.append(f"Player is listed as {status.iloc[0]}. Wait for final news.")
+            out = inj[(inj["team"] == team) & inj["report_status"].isin(["Out", "Doubtful"])
+                      & inj["position"].isin([player["position"], "QB"]) & (inj["gsis_id"] != pid)]
+            if len(out):
+                notes.append(f"Out or doubtful: {', '.join(out['full_name'])}. His role may change; "
+                             "check the Without teammates tab.")
+        except Exception:
+            notes.append("Injury report unavailable, so health is not considered.")
+        peers = stats[(stats["season"] == SEASON) & (stats["group"] == group)]
+        line_checker(located, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid,
+                     peers, "week", notes)
     with tabs[5]:
         week = None if games.empty else int(games["week"].min())
         injuries_and_news(roster, player, group, opp, week)

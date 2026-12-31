@@ -54,7 +54,59 @@ def full_log(games, usable, stat, line, opp, opp_column, when, season, key, char
     st.dataframe(log, hide_index=True, width="stretch")
 
 
-def line_checker(games, stats, season, opp, opp_column, when, key):
+def verdict(games, parts, line, side, season, opp, opp_column, peers, game_column, notes, key):
+    """A rough rating of the bet from past results, the matchup and the odds offered."""
+    st.subheader("Is this a good bet?")
+    odds = st.number_input("Odds offered (American, such as -110 or 120)", value=-110, step=5, key=f"odds_{key}")
+    if -100 < odds < 100:
+        st.info("American odds are -100 or lower, or +100 or higher.")
+        return
+    needed = -odds / (-odds + 100) if odds < 0 else 100 / (odds + 100)
+    current = games[games["season"] == season]
+    if len(current) < 8:
+        st.info("Not enough games this season to rate this bet (at least 8 needed).")
+        return
+
+    # What this opponent gives up in this stat to the player's position (1 = the most)
+    totals = peers.groupby([opp_column, game_column])[parts].sum().sum(axis=1)
+    ranks = totals.groupby(level=0).mean().rank(ascending=False, method="min")
+    similar = current[current[opp_column].map(ranks).sub(ranks.get(opp, float("nan"))).abs() <= 6]
+
+    rows, total, weight_sum = [], 0.0, 0.0
+    for label, sample, weight in [("This season", current, 0.30), ("Last 10", current.head(10), 0.25),
+                                  ("Last 5", current.head(5), 0.15), ("Similar defenses", similar, 0.20),
+                                  (f"Against {opp}", games[games[opp_column] == opp], 0.10)]:
+        if sample.empty:
+            continue
+        hits = int((sample["Value"] > line).sum() if side == "Over" else (sample["Value"] < line).sum())
+        rate = (hits + 2.5) / (len(sample) + 5)  # small samples are pulled toward 50%
+        total, weight_sum = total + weight * rate, weight_sum + weight
+        rows.append({"Factor": label, "Hit": f"{hits} of {len(sample)}"})
+    estimate = total / weight_sum
+
+    if opp in ranks.index and len(ranks) > 1:
+        ease = 1 - 2 * (ranks[opp] - 1) / (len(ranks) - 1)  # +1 gives up the most, -1 the least
+        estimate += 0.05 * ease * (1 if side == "Over" else -1)
+        rows.append({"Factor": "Opponent rank in this stat", "Hit": f"#{ranks[opp]:.0f} of {len(ranks)} (1 = most)"})
+
+    edge = estimate - needed
+    if edge >= 0.05:
+        st.success("**Leans good.** The past data clears what these odds require.")
+    elif edge > -0.02:
+        st.warning("**No clear edge.** This is close to what the odds already require.")
+    else:
+        st.error("**Leans poor.** The past data falls short of what these odds require.")
+    a, b = st.columns(2)
+    a.metric("Rough estimate", f"{estimate:.0%}")
+    b.metric("Needed to break even", f"{needed:.0%}")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    for note in notes:
+        st.warning(note)
+    st.caption("This is a rule of thumb that has not been tested against past betting results. "
+               "Sportsbooks often know things it does not.")
+
+
+def line_checker(games, stats, season, opp, opp_column, when, key, peers, game_column, notes):
     """games: one row per game played. stats: {label: [columns to add up]}. when: columns giving game order."""
     usable = {label: cols for label, cols in stats.items() if set(cols) <= set(games.columns)}
     with st.container(border=True):
@@ -95,6 +147,8 @@ def line_checker(games, stats, season, opp, opp_column, when, key):
     columns = st.columns(3) + st.columns(3)
     for column, (label, sample) in zip(columns, samples.items()):
         tile(column, label, sample["Value"], line, side)
+
+    verdict(games, usable[stat], line, side, season, opp, opp_column, peers, game_column, notes, key)
 
     view = st.radio("Chart", list(samples), index=1, horizontal=True, key=f"view_{key}")
     shown = samples[view].head(30).iloc[::-1]  # oldest on the left

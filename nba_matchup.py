@@ -650,7 +650,17 @@ def player_page(box, pid):
         without_teammates(box, pid, team, SEASON, PROP_STATS,
                           ("athlete_id", "athlete_display_name", "team_abbreviation", "game_id"), pid)
     with tabs[7]:
-        line_checker(mine, PROP_STATS, SEASON, opp, "opponent_team_abbreviation", ["season", "game_date"], pid)
+        report = injuries()
+        name_now = mine["athlete_display_name"].iloc[-1]
+        mates = set(box.loc[(box["season"] == SEASON) & (box["team_abbreviation"] == team), "athlete_display_name"])
+        notes = [f"Player is listed as {s}. Wait for final news."
+                 for s in report.loc[report["Player"] == name_now, "Status"]]
+        out = report[report["Player"].isin(mates - {name_now}) & (report["Status"] == "Out")]["Player"]
+        if len(out):
+            notes.append(f"Teammates out: {', '.join(out)}. His role may change; check the Without teammates tab.")
+        peers = box[(box["season"] == SEASON) & (box["pos"] == pos)]
+        line_checker(mine, PROP_STATS, SEASON, opp, "opponent_team_abbreviation", ["season", "game_date"], pid,
+                     peers, "game_id", notes)
     with tabs[6]:
         shot_chart(box, pid, opp, pos)
     with tabs[5]:
