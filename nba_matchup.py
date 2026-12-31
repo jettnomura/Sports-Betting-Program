@@ -603,6 +603,40 @@ def matchup_summary(box, pid, opp, pos, team):
     st.markdown("\n".join(f"- {text}" for text in lines))
 
 
+def back_to_backs(box, pid, team):
+    since = st.slider("Include seasons from", FIRST, SEASON, SEASON, key=f"b2b_since_{pid}",
+                      help="The number is the year a season ends.")
+    # Every date each team played, so a game the player sat out still counts
+    dates = box[["team_abbreviation", "game_date"]].drop_duplicates()
+    played = set(zip(dates["team_abbreviation"], pd.to_datetime(dates["game_date"])))
+    day, _ = next_slate()
+    if day is not None and (team, pd.Timestamp(day - timedelta(days=1))) in played:
+        st.warning(f"{team} played the day before {day}, so a game that day would be a back-to-back.")
+
+    games = box[(box["athlete_id"] == pid) & (box["season"] >= since)]
+    if games.empty:
+        st.info("No games in these seasons.")
+        return
+    keys = list(zip(games["team_abbreviation"], pd.to_datetime(games["game_date"])))
+    second = np.array([(t, d - pd.Timedelta(days=1)) in played for t, d in keys])
+    first = np.array([(t, d + pd.Timedelta(days=1)) in played for t, d in keys])
+    cols = ["minutes", *STATS, "field_goals_made", "field_goals_attempted"]
+    names = {"minutes": "MIN", "field_goals_made": "FGM", "field_goals_attempted": "FGA", **STATS}
+    rows = []
+    for label, sample in [("Second night of back-to-back", games[second]),
+                          ("First night of back-to-back", games[first]),
+                          ("Other games", games[~second & ~first]), ("All games", games)]:
+        rows.append({"Sample": label, "Games": len(sample), **sample[cols].mean().round(1).rename(names)})
+    st.write("**Averages**")
+    show(pd.DataFrame(rows))
+    for label, sample in [("second night", games[second]), ("first night", games[first])]:
+        st.write(f"**Game log: {label} of back-to-backs**")
+        if sample.empty:
+            st.info("No games.")
+        else:
+            show(sample.sort_values("game_date", ascending=False)[["season", *LOG]].rename(columns=names))
+
+
 def player_page(box, pid):
     mine = box[box["athlete_id"] == pid]
     cur = box[box["season"] == SEASON]
@@ -640,6 +674,8 @@ def player_page(box, pid):
         show(pd.DataFrame([{"Sample": label, **g[list(STATS)].mean().round(1).rename(STATS)}
                            for label, g in [("Season", games), ("Last 5", games.tail(5))]]))
         game_log(games)
+        st.subheader("Back-to-backs")
+        back_to_backs(box, pid, team)
     with tabs[4]:
         comps = similar(cur, pid, opp)
         if comps.empty:
