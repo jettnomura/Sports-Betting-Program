@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from extras import nfl_context
 from line_check import games_view, popular_bets, line_checker, price_board, without_teammates
 
 os.environ["NFLREADPY_CACHE"] = "off"
@@ -116,7 +117,7 @@ def load_plays():
     every = range(HISTORY_START, SEASON + 1)
     keep = keys + ["season", "posteam", "defteam", "pass", "rush", "epa", "yards_gained",
                    "qb_dropback", "passer_player_id", "receiver_player_id", "rusher_player_id",
-                   "pass_touchdown", "rush_touchdown", "interception"]
+                   "pass_touchdown", "rush_touchdown", "interception", "yardline_100", "air_yards"]
     plays = load_seasons(nfl.load_pbp, every, keep)
     plays = plays[(plays["pass"] == 1) | (plays["rush"] == 1)]
 
@@ -751,6 +752,7 @@ def main():
     with tabs[0]:
         matchup_summary(stats, plays, roster, player, group, opp,
                         None if games.empty else int(games["week"].min()))
+        nfl_context(games, plays, pid, team, SEASON)
         difficulty(stats, plays, group, opp)
     with tabs[1]:
         since = st.slider("Player stats from season", HISTORY_START, SEASON, HISTORY_START, key=f"since_{pid}")

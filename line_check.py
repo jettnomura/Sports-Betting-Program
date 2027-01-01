@@ -106,6 +106,7 @@ def verdict(games, parts, line, side, season, opp, opp_column, peers, game_colum
         rows.append({"Factor": "Opponent rank in this stat", "Hit": f"#{ranks[opp]:.0f} of {len(ranks)} (1 = most)"})
 
     edge = estimate - needed
+    st.session_state[f"rating_{key}"] = "Good" if edge >= 0.05 else "No edge" if edge > -0.02 else "Poor"
     if edge >= 0.05:
         st.success("**Leans good.** The past data clears what these odds require.")
     elif edge > -0.02:
@@ -164,7 +165,24 @@ def line_checker(games, stats, season, opp, opp_column, when, key, peers, game_c
     for column, (label, sample) in zip(columns, samples.items()):
         tile(column, label, sample["Value"], line, side)
 
+    st.session_state.pop(f"rating_{key}", None)
     verdict(games, usable[stat], line, side, season, opp, opp_column, peers, game_column, notes, key)
+
+    name = next((games[c].iloc[0] for c in ("player_display_name", "athlete_display_name")
+                 if c in games and len(games)), "Player")
+    if st.button("Save this pick to the bet tracker", key=f"save_{key}"):
+        st.session_state.setdefault("bets", []).append(
+            {"Player": name, "Opponent": opp, "Stat": stat, "Pick": side, "Line": line,
+             "Rating": st.session_state.get(f"rating_{key}", "Not rated"), "Result": "Pending"})
+        st.success("Saved. Open the Tracker page.")
+
+    st.write("**Other lines**")
+    step = 5 if line >= 40 else 1
+    ladder = [line + n * step for n in (-3, -2, -1, 0, 1, 2, 3) if line + n * step > 0]
+    st.dataframe(pd.DataFrame([
+        {"Line": v, **{label: f"{(s['Value'] > v).mean():.0%}" if side == "Over" else f"{(s['Value'] < v).mean():.0%}"
+                       for label, s in samples.items() if len(s)}} for v in ladder]),
+        hide_index=True, width="stretch")
 
     view = st.radio("Chart", list(samples), index=1, horizontal=True, key=f"view_{key}")
     shown = samples[view].head(30).iloc[::-1]  # oldest on the left
