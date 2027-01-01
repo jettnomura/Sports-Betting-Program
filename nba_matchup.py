@@ -41,6 +41,11 @@ PROP_STATS = {
 }
 
 
+DEFENDER_EXTRA = {"free_throws_made": "FTM", "free_throws_attempted": "FTA",
+                  "three_point_field_goals_attempted": "3PA", "offensive_rebounds": "OREB",
+                  "defensive_rebounds": "DREB", "fouls": "PF", "plus_minus": "+/-"}
+
+
 def fetch(url):
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(request, timeout=60) as response:
@@ -75,7 +80,7 @@ def five_positions(box):
 @st.cache_resource(ttl=10800, show_spinner="Loading box scores since 2016 (first run takes a while)...")
 def load_box():
     keep = ["game_id", "season_type", "athlete_id", "athlete_display_name", "athlete_position_abbreviation",
-            "starter", "did_not_play", "home_away", *LOG]
+            "starter", "did_not_play", "home_away", *DEFENDER_EXTRA, *LOG]
     frames = []
     for year in range(FIRST, SEASON + 1):
         f = pd.read_parquet(io.BytesIO(fetch(f"{DATA}/espn_nba_player_boxscores/player_box_{year}.parquet")))
@@ -645,6 +650,49 @@ def back_to_backs(box, pid, team):
             show(sample.sort_values("game_date", ascending=False)[["season", *LOG]].rename(columns=names))
 
 
+def defender_view(box, pid, opp, pos):
+    cur = box[(box["season"] == SEASON) & (box["team_abbreviation"] == opp)]
+    latest = cur.groupby("athlete_id").tail(1)
+    out = set(injuries().query("Status == 'Out'")["Player"])
+    names, order = {}, {}
+    for p in latest.itertuples():
+        recent = cur[cur["athlete_id"] == p.athlete_id].tail(5)
+        status = " - out" if p.athlete_display_name in out else ""
+        names[p.athlete_id] = f"{p.athlete_display_name} ({p.pos}){status}"
+        # Healthy players at the same position first, then by recent starts and minutes
+        order[p.athlete_id] = (p.athlete_display_name in out, p.pos != pos,
+                               -recent["starter"].astype(bool).sum(), -recent["minutes"].mean())
+    if not names:
+        st.info("No players found for this opponent.")
+        return
+    defender = st.selectbox("Defender", sorted(names, key=order.get), format_func=names.get,
+                            key=f"defender_{pid}_{opp}")
+    st.caption("The default is the likely counterpart by position, not a confirmed assignment. "
+               "Change it if you know who will guard him.")
+
+    mine, theirs = box[box["athlete_id"] == pid], box[box["athlete_id"] == defender]
+    shared = mine.merge(theirs[["game_id", "team_abbreviation"]], on="game_id", suffixes=("", "_def"))
+    ids = shared.loc[shared["team_abbreviation"] != shared["team_abbreviation_def"], "game_id"]
+    if ids.empty:
+        st.info("These two have not played against each other since 2016.")
+        return
+    met = mine["game_id"].isin(ids)
+    cols = ["minutes", *STATS, "field_goals_made", "field_goals_attempted", *DEFENDER_EXTRA]
+    labels = {"minutes": "MIN", "field_goals_made": "FGM", "field_goals_attempted": "FGA",
+              **STATS, **DEFENDER_EXTRA}
+    st.write("**Searched player's averages**")
+    show(pd.DataFrame([{"Sample": name, "Games": len(g), **g[cols].apply(pd.to_numeric, errors="coerce")
+                        .mean().round(1).rename(labels)}
+                       for name, g in [("Facing this defender", mine[met]), ("All other games", mine[~met])]]))
+    st.write("**Full box scores from every meeting**")
+    both = pd.concat([mine[met], theirs[theirs["game_id"].isin(ids)]])
+    both = both.assign(who=np.where(both["athlete_id"] == pid, 0, 1)).sort_values(
+        ["game_date", "who"], ascending=[False, True])
+    show(both[["game_date", "athlete_display_name", "team_abbreviation", *cols]]
+         .rename(columns={"game_date": "Date", "athlete_display_name": "Player",
+                          "team_abbreviation": "Team", **labels}))
+
+
 def player_page(box, pid):
     mine = box[box["athlete_id"] == pid]
     cur = box[box["season"] == SEASON]
@@ -659,7 +707,7 @@ def player_page(box, pid):
                        key=f"opp_{pid}")
     if opp is None:
         return
-    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line", "Without teammates"])
+    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line", "Without teammates", "Vs defender"])
     table = allowed(cur)
     rank = ranks(table, pos)
     with tabs[0]:
@@ -690,6 +738,8 @@ def player_page(box, pid):
             st.info("No comparable players have faced this team yet.")
         else:
             show(comps)
+    with tabs[9]:
+        defender_view(box, pid, opp, pos)
     with tabs[8]:
         without_teammates(box, pid, team, SEASON, PROP_STATS,
                           ("athlete_id", "athlete_display_name", "team_abbreviation", "game_id"), pid)
