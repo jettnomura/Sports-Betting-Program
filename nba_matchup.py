@@ -706,7 +706,7 @@ def player_page(box, pid):
                        key=f"opp_{pid}")
     if opp is None:
         return
-    tabs = st.tabs(["Matchup", "Style", "History", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line", "Without teammates", "Vs defender"])
+    tabs = st.tabs(["Matchup", "Style", "Game log", "Similar players", "Injuries & news", "Shot chart", "Prop line", "Without teammates", "Vs defender"])
     table = allowed(cur)
     rank = ranks(table, pos)
     with tabs[0]:
@@ -720,30 +720,31 @@ def player_page(box, pid):
     with tabs[1]:
         style_tab(mine[mine["season"] == SEASON], cur, opp, pos)
     with tabs[2]:
+        games = mine[mine["season"] == SEASON]
+        show(pd.DataFrame([{"Sample": label, **g[list(STATS)].mean().round(1).rename(STATS)}
+                           for label, g in [("Season", games), ("Last 5", games.tail(5))]]))
+        game_log(games)
+    with tabs[2]:
+        st.subheader(f"History vs {opp} (since {FIRST})")
         history = mine[mine["opponent_team_abbreviation"] == opp]
         if history.empty:
             st.info("No games against this team since 2016.")
         else:
             game_log(history)
-    with tabs[3]:
-        games = mine[mine["season"] == SEASON]
-        show(pd.DataFrame([{"Sample": label, **g[list(STATS)].mean().round(1).rename(STATS)}
-                           for label, g in [("Season", games), ("Last 5", games.tail(5))]]))
-        game_log(games)
         st.subheader("Back-to-backs")
         back_to_backs(box, pid, team)
-    with tabs[4]:
+    with tabs[3]:
         comps = similar(cur, pid, opp)
         if comps.empty:
             st.info("No comparable players have faced this team yet.")
         else:
             show(comps)
-    with tabs[9]:
-        defender_view(box, pid, opp, pos)
     with tabs[8]:
+        defender_view(box, pid, opp, pos)
+    with tabs[7]:
         without_teammates(box, pid, team, SEASON, PROP_STATS,
                           ("athlete_id", "athlete_display_name", "team_abbreviation", "game_id"), pid)
-    with tabs[7]:
+    with tabs[6]:
         report = injuries()
         name_now = mine["athlete_display_name"].iloc[-1]
         mates = set(box.loc[(box["season"] == SEASON) & (box["team_abbreviation"] == team), "athlete_display_name"])
@@ -755,9 +756,9 @@ def player_page(box, pid):
         peers = box[(box["season"] == SEASON) & (box["pos"] == pos)]
         line_checker(mine, PROP_STATS, SEASON, opp, "opponent_team_abbreviation", ["season", "game_date"], pid,
                      peers, "game_id", notes)
-    with tabs[6]:
-        shot_chart(box, pid, opp, pos)
     with tabs[5]:
+        shot_chart(box, pid, opp, pos)
+    with tabs[4]:
         report = injuries()
         mates = set(cur.loc[cur["team_abbreviation"] == team, "athlete_display_name"])
         rivals = set(cur.loc[cur["team_abbreviation"] == opp, "athlete_display_name"])

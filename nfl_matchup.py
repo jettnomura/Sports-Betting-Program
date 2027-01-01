@@ -189,7 +189,7 @@ def difficulty(stats, plays, group, opp):
         tables["Pass offense (EPA per play)"] = rank_table(cur[cur["pass"] == 1].groupby("posteam")["epa"].mean(), False)
         tables["Run offense (EPA per play)"] = rank_table(cur[cur["rush"] == 1].groupby("posteam")["epa"].mean(), False)
 
-    st.subheader(f"1. Matchup difficulty vs {opp}")
+    st.subheader(f"Matchup difficulty vs {opp}")
     st.caption("1 = easiest, 32 = toughest. Current season.")
     for col, (label, t) in zip(st.columns(len(tables)), tables.items()):
         if opp in t.index:
@@ -211,7 +211,7 @@ def split(frame, by):
 
 
 def scheme(plays, pid, group, opp, since, position_ids):
-    st.subheader(f"2. Performance vs {opp}'s scheme")
+    st.subheader(f"Performance vs {opp}'s scheme")
     if group not in OFFENSE:
         st.info("Scheme splits cover QBs, RBs, WRs and TEs only. See the offense ranks above.")
         return
@@ -718,11 +718,11 @@ def main():
             st.warning(f"On this week's injury report: {status} ({row['report_primary_injury']})")
     except Exception:
         pass  # the Injuries tab shows the error
-    tabs = st.tabs(["Matchup", "Scheme", "History", "Game log", "Similar players", "Injuries & news", "Prop line", "Without teammates"])
-    with tabs[7]:
+    tabs = st.tabs(["Matchup", "Scheme", "Game log", "Similar players", "Injuries & news", "Prop line", "Without teammates"])
+    with tabs[6]:
         without_teammates(stats[stats["team"] == team].merge(routes, on=["season", "week"], how="left"), pid, team, SEASON, PROP_STATS,
                           ("player_id", "player_display_name", "team", "week"), pid)
-    with tabs[6]:
+    with tabs[5]:
         ordered = dict(sorted(PROP_STATS.items(), key=lambda item: item[0] != FIRST_STAT[group]))
         schedules = load_all_schedules()
         homes = set(zip(schedules["season"], schedules["week"], schedules["home_team"]))
@@ -746,7 +746,7 @@ def main():
         peers = stats[(stats["season"] == SEASON) & (stats["group"] == group)]
         line_checker(located, ordered, SEASON, opp, "opponent_team", ["season", "week"], pid,
                      peers, "week", notes)
-    with tabs[5]:
+    with tabs[4]:
         week = None if games.empty else int(games["week"].min())
         injuries_and_news(roster, player, group, opp, week)
     with tabs[0]:
@@ -761,14 +761,7 @@ def main():
             target_share(plays, pid, team, opp, since, set(stats.loc[stats["group"] == group, "player_id"]))
 
     with tabs[2]:
-        st.subheader(f"3. History vs {opp} (since {HISTORY_START})")
-        history = mine[mine["opponent_team"] == opp]
-        if history.empty:
-            st.info("This player has not faced this team.")
-        else:
-            st.dataframe(box(history, group), hide_index=True, width="stretch")
-    with tabs[3]:
-        st.subheader(f"4. {SEASON} game log")
+        st.subheader(f"{SEASON} game log")
         season = mine[mine["season"] == SEASON]
         if season.empty:
             st.info("No games this season.")
@@ -779,8 +772,15 @@ def main():
                 a.metric("PPR per game, season", f"{recent.mean():.1f}")
                 b.metric("PPR per game, last 3", f"{recent.tail(3).mean():.1f}")
             st.dataframe(box(season, group), hide_index=True, width="stretch")
-    with tabs[4]:
-        st.subheader(f"5. Similar players vs {opp} this season")
+    with tabs[2]:
+        st.subheader(f"History vs {opp} (since {HISTORY_START})")
+        history = mine[mine["opponent_team"] == opp]
+        if history.empty:
+            st.info("This player has not faced this team.")
+        else:
+            st.dataframe(box(history, group), hide_index=True, width="stretch")
+    with tabs[3]:
+        st.subheader(f"Similar players vs {opp} this season")
         comps = similar(stats, pid, group, opp)
         if comps is None or comps.empty:
             st.info("Not enough data to find comparable players who have faced this team.")
