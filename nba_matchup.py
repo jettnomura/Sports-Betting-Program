@@ -684,13 +684,11 @@ def defender_view(box, pid, opp, pos):
     show(pd.DataFrame([{"Sample": name, "Games": len(g), **g[cols].apply(pd.to_numeric, errors="coerce")
                         .mean().round(1).rename(labels)}
                        for name, g in [("Facing this defender", mine[met]), ("All other games", mine[~met])]]))
-    st.write("**Full box scores from every meeting**")
-    both = pd.concat([mine[met], theirs[theirs["game_id"].isin(ids)]])
-    both = both.assign(who=np.where(both["athlete_id"] == pid, 0, 1)).sort_values(
-        ["game_date", "who"], ascending=[False, True])
-    show(both[["game_date", "athlete_display_name", "team_abbreviation", *cols]]
-         .rename(columns={"game_date": "Date", "athlete_display_name": "Player",
-                          "team_abbreviation": "Team", **labels}))
+    st.write("**His box scores from every meeting**")
+    log = mine[met].sort_values("game_date", ascending=False)[
+        ["game_date", "team_abbreviation", "opponent_team_abbreviation", *cols]]
+    show(log.rename(columns={"game_date": "Date", "team_abbreviation": "Team",
+                             "opponent_team_abbreviation": "Opponent", **labels}))
 
 
 def player_page(box, pid):
