@@ -356,3 +356,19 @@ def popular_bets(sport, players):
         safe = title.replace("[", "(").replace("]", ")").replace("$", "\\$")
         st.markdown(f"- [{safe}]({link})")
     st.caption("Popular does not mean likely to win.")
+
+
+def games_view(games, rows, score_column):
+    """games: list of (away, home, note). rows: player matchup dicts with 'Team' and 'Matchup rank'."""
+    table = pd.DataFrame(rows)
+    for away, home, note in games:
+        with st.expander(f"{away} at {home}  ·  {note}"):
+            if table.empty:
+                st.write("No players to show.")
+                continue
+            here = table[table["Team"].isin([away, home])]
+            if here.empty:
+                st.write("No players to show. The game may already be finished.")
+                continue
+            best = here.sort_values(["Matchup rank", score_column], ascending=[True, False]).head(8)
+            st.dataframe(best, hide_index=True, width="stretch")

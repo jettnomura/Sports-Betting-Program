@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import popular_bets, line_checker, price_board, without_teammates
+from line_check import games_view, popular_bets, line_checker, price_board, without_teammates
 
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
 SEASON = TODAY.year + (TODAY.month >= 9)  # 2027 means 2026-27
@@ -155,6 +155,8 @@ def best_matchups(box):
     st.caption(f"Games on {day}. 1 = easiest defense for the position, 30 = hardest.")
     out = set(injuries().query("Status == 'Out'")["Player"])
     latest = cur.groupby("athlete_id").tail(1)
+    by_game = st.container()
+    st.subheader("All matchups by position")
     every_tab, *position_tabs = st.tabs(["All positions", "PG", "SG", "SF", "PF", "C"])
     combined = []
     for tab, pos in zip(position_tabs, ["PG", "SG", "SF", "PF", "C"]):
@@ -177,6 +179,12 @@ def best_matchups(box):
             else:
                 st.info(f"No {pos}s to show.")
         combined += rows
+    with by_game:
+        st.subheader(f"Games on {day}")
+        schedule = load_schedule()
+        slate = [(g.away_abbreviation, g.home_abbreviation, f"{day:%b %d}")
+                 for g in schedule[schedule["day"] == day].itertuples()]
+        games_view(slate, combined, "Fantasy pts")
     with every_tab:
         if combined:
             show(pd.DataFrame(combined).sort_values(["Matchup rank", "Fantasy pts"], ascending=[True, False]))

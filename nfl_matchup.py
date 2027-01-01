@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from line_check import popular_bets, line_checker, price_board, without_teammates
+from line_check import games_view, popular_bets, line_checker, price_board, without_teammates
 
 os.environ["NFLREADPY_CACHE"] = "off"
 import nflreadpy as nfl
@@ -539,6 +539,8 @@ def best_matchups(sched, roster, stats):
         status = {}
         st.warning("Injury report unavailable, so injured players may be listed.")
     starters = starting_qbs(sched, roster, status) | top_players(roster, stats, status)
+    by_game = st.container()
+    st.subheader("All matchups by position")
     every_tab, *position_tabs = st.tabs(["All positions", *OFFENSE])
     combined = []
     for col, group in zip(position_tabs, OFFENSE):
@@ -562,6 +564,13 @@ def best_matchups(sched, roster, stats):
             else:
                 st.info("No players to show.")
         combined += rows
+    with by_game:
+        st.subheader(f"Week {week} games")
+        slate = []
+        for g in sched[sched["week"] == week].sort_values("gameday").itertuples():
+            note = g.gameday if pd.isna(g.home_score) else f"Final {g.away_score:.0f}-{g.home_score:.0f}"
+            slate.append((g.away_team, g.home_team, note))
+        games_view(slate, combined, "PPR per game")
     with every_tab:
         if combined:
             st.dataframe(pd.DataFrame(combined).sort_values(["Matchup rank", "PPR per game"], ascending=[True, False]),
