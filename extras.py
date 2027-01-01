@@ -66,15 +66,28 @@ def nfl_context(games, plays, pid, team, season):
 
 def nba_context(box, pid, team, opp, season):
     st.subheader("Game context")
+    spread = total = None
     try:
         for e in get_json("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard")["events"]:
             comp = e["competitions"][0]
-            if team in [c["team"]["abbreviation"] for c in comp["competitors"]] and comp.get("odds"):
+            teams = {c["team"]["abbreviation"] for c in comp["competitors"]}
+            if {team, opp} <= teams and comp.get("odds"):
                 odds = comp["odds"][0]
-                st.write(f"**{e['shortName']}** · spread: {odds.get('details', 'n/a')} · "
-                         f"total: {odds.get('overUnder', 'n/a')}")
+                total = odds.get("overUnder")
+                details = str(odds.get("details") or "").split()
+                if details == ["EVEN"]:
+                    spread = 0.0
+                elif len(details) == 2:  # favorite and its number, such as NY -4.5
+                    spread = float(details[1]) if details[0] == team else -float(details[1])
     except Exception:
-        st.caption("Spread and total unavailable.")
+        pass
+    a, b, c = st.columns(3)
+    a.metric(f"{team} spread", "Not posted" if spread is None else f"{spread:+g}")
+    b.metric("Game total", "Not posted" if total is None else f"{total:g}")
+    c.metric(f"{team} team total",
+             "Not posted" if spread is None or total is None else f"{(total - spread) / 2:.1f}")
+    st.caption("Lines from ESPN's feed for today's games. Team total is calculated from the spread and "
+               "game total, so a sportsbook's posted number may differ.")
 
     cur = box[box["season"] == season]
     cols = ["field_goals_attempted", "free_throws_attempted", "turnovers", "offensive_rebounds", "minutes"]
