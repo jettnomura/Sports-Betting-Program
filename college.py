@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from lineups import show_lineups
+from lineups import show_lineups, show_matchups
 from line_check import basketball_day, games_view, line_checker, popular_bets, without_teammates
 
 DATA = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
@@ -218,7 +218,10 @@ def player_page(sport, box, games, pid):
                          f"{season[parts[0]].tail(5).mean():.1f} over the last 5{place}.")
         st.markdown("\n".join(f"- {text}" for text in lines) or "No games this season.")
         st.caption("Rank 1 = gives up the most (easiest). Strength of schedule is not adjusted for.")
-        show_lineups(cfg["path"], [team, opp])
+        if sport == "CBB":
+            show_matchups(cfg["path"], team, opp, name, cur)
+        else:
+            show_lineups(cfg["path"], [team, opp])
     with tabs[1]:
         st.subheader(f"{cfg['season']} games")
         st.dataframe(with_ranks(season[cols].iloc[::-1], now), hide_index=True, width="stretch")

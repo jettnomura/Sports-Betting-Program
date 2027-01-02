@@ -73,3 +73,60 @@ def show_lineups(path, teams):
             except Exception:
                 st.write("Lineup unavailable.")
     st.caption("A projection from the last game, not a confirmed lineup. Check news before game time.")
+
+
+ORDER = {"PG": 0, "G": 0.5, "SG": 1, "SF": 2, "F": 2.5, "PF": 3, "C": 4}
+
+
+def show_matchups(path, team, opp, searched, season_games):
+    """Pair the two expected starting fives by position.
+
+    season_games: this season's box scores with athlete_display_name, pos, points, rebounds, assists.
+    """
+    st.subheader("Projected matchups")
+    info = season_games.groupby("athlete_display_name").agg(
+        pos=("pos", "last"), pts=("points", "mean"), reb=("rebounds", "mean"), ast=("assists", "mean"))
+    injuries = {}
+    if path == "basketball/nba":
+        try:
+            injuries = {i["athlete"]["displayName"]: i.get("status")
+                        for t in get(f"{BASE}/{path}/injuries")["injuries"] for i in t["injuries"]}
+        except Exception:
+            st.caption("Injury list unavailable.")
+    fives = []
+    for abbr in (team, opp):
+        try:
+            players = likely_starters(path, abbr)[1]
+        except Exception:
+            st.write(f"Lineup unavailable for {abbr}.")
+            return
+
+        def smallest_first(player):
+            role, name = player
+            if name not in info.index:
+                return (ORDER.get(role, 2.5), 0)
+            row = info.loc[name]
+            return (ORDER.get(row["pos"], 2.5), row["reb"] - row["ast"])
+
+        fives.append(sorted(players, key=smallest_first))
+
+    def describe(player):
+        role, name = player
+        row = info.loc[name] if name in info.index else None
+        status = f" ({injuries[name]})" if name in injuries else ""
+        star = "★ " if name == searched else ""
+        line = "-" if row is None else f"{row['pts']:.1f} / {row['reb']:.1f} / {row['ast']:.1f}"
+        return (role if row is None else row["pos"]), star + name + status, line
+
+    rows = []
+    for mine, theirs in zip(*fives):
+        pos, name, line = describe(mine)
+        their_pos, guard, guard_line = describe(theirs)
+        rows.append({"Pos": pos, team: name, f"{team} PTS/REB/AST": line,
+                     f"Likely guarded by ({opp})": guard, "Their pos": their_pos,
+                     f"{opp} PTS/REB/AST": guard_line})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    if searched not in [name for _, name in fives[0]]:
+        st.caption(f"{searched} did not start {team}'s last game, so he is not in this list.")
+    st.caption("Pairings are estimated by position from each team's last starting lineup. Teams switch, "
+               "cross-match and change lineups, so this is not a confirmed defensive assignment.")
