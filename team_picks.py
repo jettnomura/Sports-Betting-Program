@@ -34,16 +34,43 @@ def results(path, team_id, season):
             comp = event["competitions"][0]
             if not comp["status"]["type"]["completed"]:
                 continue
-            scores = {str(c["team"]["id"]): float(c["score"]["value"]) for c in comp["competitors"]}
-            mine = scores.pop(str(team_id))
-            games.append((mine, next(iter(scores.values()))))
-    return pd.DataFrame(games, columns=["for", "against"])
+            sides = {str(c["team"]["id"]): c for c in comp["competitors"]}
+            mine = sides.pop(str(team_id))
+            other = next(iter(sides.values()))
+            games.append((float(mine["score"]["value"]), float(other["score"]["value"]), event["date"][:10],
+                          other["team"].get("abbreviation", "?"), mine["homeAway"]))
+    table = pd.DataFrame(games, columns=["for", "against", "date", "opponent", "site"])
+    return table.sort_values("date", ignore_index=True)
+
+
+def record(games):
+    wins = int((games["for"] > games["against"]).sum())
+    return f"{wins}-{len(games) - wins}"
+
+
+def profile(games, game_day):
+    """Situation numbers for one team."""
+    won = (games["for"] > games["against"]).tolist()
+    streak = 0
+    for result in reversed(won):
+        if result != won[-1]:
+            break
+        streak += 1
+    margin = games["for"] - games["against"]
+    return {"Home record": record(games[games["site"] == "home"]),
+            "Road record": record(games[games["site"] == "away"]),
+            "Streak": f"{'W' if won[-1] else 'L'}{streak}",
+            "Avg margin": f"{margin.mean():+.1f}",
+            "Last 5 margin": f"{margin.tail(5).mean():+.1f}",
+            "Games decided by 7 or fewer": record(games[margin.abs() <= 7]),
+            "Days since last game": str((game_day - pd.Timestamp(games["date"].iloc[-1])).days)}
 
 
 def project(home, away, advantage):
     """Blend each offense with the other defense; recent games count a third."""
     def form(games):
-        return (2 * games.mean() + games.tail(5).mean()) / 3
+        points = games[["for", "against"]]
+        return (2 * points.mean() + points.tail(5).mean()) / 3
     h, a = form(home), form(away)
     home_points = (h["for"] + a["against"]) / 2 + advantage / 2
     away_points = (a["for"] + h["against"]) / 2 - advantage / 2
@@ -96,6 +123,32 @@ st.dataframe(pd.DataFrame([
      "Scored": round(g["for"].mean(), 1), "Allowed": round(g["against"].mean(), 1),
      "Last 5 scored": round(g["for"].tail(5).mean(), 1), "Last 5 allowed": round(g["against"].tail(5).mean(), 1)}
     for t, g in ((away, away_games), (home, home_games))]), hide_index=True, width="stretch")
+
+if len(home_games) and len(away_games):
+    st.subheader("Matchup details")
+    day = pd.Timestamp(event["date"][:10])
+    left, right = profile(away_games, day), profile(home_games, day)
+    st.dataframe(pd.DataFrame({"": list(left), away["abbreviation"]: list(left.values()),
+                               home["abbreviation"]: list(right.values())}), hide_index=True, width="stretch")
+
+    meetings = home_games[home_games["opponent"] == away["abbreviation"]]
+    st.write("**Head to head this season**")
+    if meetings.empty:
+        st.write("They have not played yet.")
+    for m in meetings.itertuples():
+        st.write(f"{m.date}: {home['abbreviation']} {m[1]:.0f}, {away['abbreviation']} {m.against:.0f}")
+
+    shared = sorted(set(home_games["opponent"]) & set(away_games["opponent"]))
+    st.write("**Common opponents (average margin)**")
+    if shared:
+        def versus(games, club):
+            g = games[games["opponent"] == club]
+            return round((g["for"] - g["against"]).mean(), 1)
+        st.dataframe(pd.DataFrame([{"Opponent": c, away["abbreviation"]: versus(away_games, c),
+                                    home["abbreviation"]: versus(home_games, c)} for c in shared]),
+                     hide_index=True, width="stretch")
+    else:
+        st.write("None yet.")
 
 if min(len(home_games), len(away_games)) < 5:
     st.info("At least five finished games per team are needed for picks.")
