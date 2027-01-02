@@ -5,6 +5,8 @@ import urllib.request
 import pandas as pd
 import streamlit as st
 
+from line_check import basketball_day
+
 # Home stadium latitude, longitude
 STADIUMS = dict((t, (float(a), float(o))) for t, a, o in (x.split(",") for x in """
 ARI,33.53,-112.26 ATL,33.76,-84.40 BAL,39.28,-76.62 BUF,42.77,-78.79 CAR,35.23,-80.85 CHI,41.86,-87.62
@@ -68,7 +70,7 @@ def nba_context(box, pid, team, opp, season):
     st.subheader("Game context")
     spread = total = None
     try:
-        for e in get_json("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard")["events"]:
+        for e in basketball_day("nba")[1]:
             comp = e["competitions"][0]
             teams = {c["team"]["abbreviation"] for c in comp["competitors"]}
             if {team, opp} <= teams and comp.get("odds"):
@@ -86,7 +88,7 @@ def nba_context(box, pid, team, opp, season):
     b.metric("Game total", "Not posted" if total is None else f"{total:g}")
     c.metric(f"{team} team total",
              "Not posted" if spread is None or total is None else f"{(total - spread) / 2:.1f}")
-    st.caption("Lines from ESPN's feed for today's games. Team total is calculated from the spread and "
+    st.caption("Lines from ESPN's feed for the next games. Team total is calculated from the spread and "
                "game total, so a sportsbook's posted number may differ.")
 
     cur = box[box["season"] == season]

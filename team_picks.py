@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from college import poll
+from line_check import basketball_day
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
 NOW = datetime.now(timezone.utc)
@@ -167,7 +168,10 @@ st.title("Team picks")
 sport = st.radio("Sport", list(SPORTS), horizontal=True)
 path, season, advantage, needed, query = SPORTS[sport]
 try:
-    events = get(f"{BASE}/{path}/scoreboard{query}").get("events", [])
+    if path.startswith("basketball"):
+        events = basketball_day(path.split("/")[1], query.replace("?", "&"))[1]
+    else:
+        events = get(f"{BASE}/{path}/scoreboard{query}").get("events", [])
 except Exception as error:
     st.error(f"Games could not be loaded: {error}")
     events = []

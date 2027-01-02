@@ -20,7 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from extras import nba_context
-from line_check import games_view, popular_bets, line_checker, price_board, without_teammates
+from line_check import basketball_day, games_view, popular_bets, line_checker, price_board, without_teammates
 
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
 SEASON = TODAY.year + (TODAY.month >= 9)  # 2027 means 2026-27
@@ -107,7 +107,11 @@ def load_schedule():
 
 def next_slate():
     s = load_schedule()
-    s = s[s["day"] >= TODAY]
+    try:
+        first = basketball_day("nba")[0]  # moves on once every game has finished
+    except Exception:
+        first = TODAY
+    s = s[s["day"] >= first]
     if s.empty:
         return None, {}
     day = s["day"].min()

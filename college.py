@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import streamlit as st
 
-from line_check import games_view, line_checker, popular_bets, without_teammates
+from line_check import basketball_day, games_view, line_checker, popular_bets, without_teammates
 
 DATA = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
@@ -128,13 +128,17 @@ def load(sport):
     return box.sort_values(["season", "week"])
 
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=300)
 def slate(sport):
     """Upcoming and current games from ESPN's scoreboard: (away, home, note)."""
     cfg = SPORTS[sport]
     url = f"{ESPN}/{cfg['path']}/scoreboard?groups={cfg['group']}&limit=500"
+    if sport == "CBB":
+        events = basketball_day("mens-college-basketball", "&groups=50&limit=500")[1]
+    else:
+        events = json.loads(fetch(url)).get("events", [])
     games = []
-    for e in json.loads(fetch(url)).get("events", []):
+    for e in events:
         teams = {c["homeAway"]: c["team"].get("abbreviation", "?") for c in e["competitions"][0]["competitors"]}
         games.append((teams["away"], teams["home"], e["status"]["type"]["shortDetail"]))
     return games

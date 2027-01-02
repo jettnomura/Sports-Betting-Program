@@ -1,5 +1,8 @@
 """Shared prop line checker used by the NFL and NBA pages."""
 import re
+from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta
+import json
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -390,3 +393,22 @@ def games_view(games, rows, score_column):
                 continue
             best = here.sort_values(["Matchup rank", score_column], ascending=[True, False]).head(8)
             st.dataframe(best, hide_index=True, width="stretch")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def basketball_day(league, extra=""):
+    """(date, events) for the earliest day that still has an unfinished game, by Eastern time.
+
+    league: "nba" or "mens-college-basketball". Yesterday is checked so late games are not skipped.
+    """
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    for offset in range(-1, 8):
+        day = today + timedelta(days=offset)
+        url = (f"https://site.api.espn.com/apis/site/v2/sports/basketball/{league}/scoreboard"
+               f"?dates={day:%Y%m%d}{extra}")
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            events = json.load(response).get("events", [])
+        if any(e["status"]["type"]["state"] != "post" for e in events):
+            return day, events
+    return today, []
