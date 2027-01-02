@@ -34,6 +34,31 @@ def fetch(url):
         return response.read()
 
 
+@st.cache_data(ttl=21600)
+def poll(path):
+    """Current AP Top 25 as {abbreviation: rank}; falls back to the first poll listed."""
+    try:
+        polls = json.loads(fetch(f"{ESPN}/{path}/rankings"))["rankings"]
+        chosen = next((p for p in polls if "AP" in p.get("name", "")), polls[0])
+        return {r["team"]["abbreviation"]: r["current"] for r in chosen["ranks"]}
+    except Exception:
+        st.warning("Poll rankings could not be loaded.")
+        return {}
+
+
+def ranked(team, ranks_now):
+    return f"#{ranks_now[team]} {team}" if team in ranks_now else team
+
+
+def with_ranks(table, ranks_now):
+    """Add each opponent's current rank beside its name."""
+    column = table.columns.get_loc("opponent_team") + 1
+    table = table.copy()
+    table.insert(column, "Opp AP rank now",
+                 [str(ranks_now.get(t, "NR")) for t in table["opponent_team"]])
+    return table
+
+
 def football_rows(raw, names):
     """Turn one row per stat category into one row per player per game."""
     raw = raw.rename(columns={c: re.sub(r"[^a-z0-9]", "", c.lower()) for c in raw.columns})
@@ -147,7 +172,12 @@ def home(sport, box, games):
                  "Position": r.pos, "Opponent": opps[r.team], label: round(r.value, 1)}
                 for r in avg.itertuples(index=False) if opps[r.team] in tables[r.pos].index]
         st.caption("1 = easiest matchup for that position. Top contributors only.")
-        games_view(games, rows, label)
+        now = poll(cfg["path"])
+        for row in rows:
+            row["Team AP rank"] = str(now.get(row["Team"], "NR"))
+            row["Opp AP rank"] = str(now.get(row["Opponent"], "NR"))
+        notes = [(a, h, f"{ranked(a, now)} at {ranked(h, now)} · {note}") for a, h, note in games]
+        games_view(notes, rows, label)
 
 
 def player_page(sport, box, games, pid):
@@ -158,11 +188,12 @@ def player_page(sport, box, games, pid):
     name, team, pos = last["athlete_display_name"], last["team"], last["pos"]
     st.button("Search another player", key=f"{sport}_back",
               on_click=lambda: st.session_state.pop(f"{sport}_pid", None))
-    st.title(f"{name} ({pos}, {team})")
+    now = poll(cfg["path"])
+    st.title(f"{name} ({pos}, {ranked(team, now)})")
     default = next((h if a == team else a for a, h, _ in games if team in (a, h)), None)
     teams = sorted(set(cur["opponent_team"].dropna()) - {team})
     opp = st.selectbox("Opponent", teams, index=teams.index(default) if default in teams else None,
-                       key=f"{sport}_opp_{pid}")
+                       format_func=lambda t: ranked(t, now), key=f"{sport}_opp_{pid}")
     if opp is None:
         return
     season = mine[mine["season"] == cfg["season"]]
@@ -184,12 +215,12 @@ def player_page(sport, box, games, pid):
         st.caption("Rank 1 = gives up the most (easiest). Strength of schedule is not adjusted for.")
     with tabs[1]:
         st.subheader(f"{cfg['season']} games")
-        st.dataframe(season[cols].iloc[::-1], hide_index=True, width="stretch")
+        st.dataframe(with_ranks(season[cols].iloc[::-1], now), hide_index=True, width="stretch")
         st.subheader(f"History vs {opp}")
         if history.empty:
             st.info("No earlier meetings found.")
         else:
-            st.dataframe(history[cols].iloc[::-1], hide_index=True, width="stretch")
+            st.dataframe(with_ranks(history[cols].iloc[::-1], now), hide_index=True, width="stretch")
     with tabs[2]:
         line_checker(mine, stats, cfg["season"], opp, "opponent_team", ["season", "week"], f"{sport}{pid}",
                      cur[cur["pos"] == pos], "game_id",

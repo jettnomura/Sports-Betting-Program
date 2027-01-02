@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
+from college import poll
+
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
 NOW = datetime.now(timezone.utc)
 FOOTBALL_YEAR, HOOPS_YEAR = NOW.year - (NOW.month < 7), NOW.year + (NOW.month >= 9)
@@ -38,8 +40,9 @@ def results(path, team_id, season):
             mine = sides.pop(str(team_id))
             other = next(iter(sides.values()))
             games.append((float(mine["score"]["value"]), float(other["score"]["value"]), event["date"][:10],
-                          other["team"].get("abbreviation", "?"), mine["homeAway"], event["id"]))
-    table = pd.DataFrame(games, columns=["for", "against", "date", "opponent", "site", "id"])
+                          other["team"].get("abbreviation", "?"), mine["homeAway"], event["id"],
+                          (other.get("curatedRank") or {}).get("current")))
+    table = pd.DataFrame(games, columns=["for", "against", "date", "opponent", "site", "id", "opp_rank"])
     return table.sort_values("date", ignore_index=True)
 
 
@@ -66,14 +69,18 @@ def profile(games, game_day):
             "Days since last game": str((game_day - pd.Timestamp(games["date"].iloc[-1])).days)}
 
 
-def box_scores(path, abbr, games):
+def box_scores(path, abbr, games, now):
     """Every game with its score, plus the full box score for whichever one is chosen."""
     table = games.iloc[::-1]
     if table.empty:
         st.write("No finished games.")
         return
+    extra = {}
+    if now is not None:  # college only; ESPN uses 99 for unranked
+        extra = {"Opp rank then": ["-" if pd.isna(r) else "NR" if r > 25 else str(int(r)) for r in table["opp_rank"]],
+                 "Opp AP rank now": [str(now.get(t, "NR")) for t in table["opponent"]]}
     st.dataframe(pd.DataFrame({
-        "Date": table["date"], "Opponent": table["opponent"], "Site": table["site"],
+        "Date": table["date"], "Opponent": table["opponent"], **extra, "Site": table["site"],
         "Result": ["W" if f > a else "L" if f < a else "T" for f, a in zip(table["for"], table["against"])],
         "Score": [f"{f:.0f}-{a:.0f}" for f, a in zip(table["for"], table["against"])]}),
         hide_index=True, width="stretch")
@@ -156,8 +163,9 @@ except Exception as error:
     st.error(f"Team results could not be loaded: {error}")
     st.stop()
 
+now = poll(path) if sport.startswith("College") else None
 st.dataframe(pd.DataFrame([
-    {"Team": t["displayName"], "Games": len(g), "Wins": int((g["for"] > g["against"]).sum()),
+    {**({} if now is None else {"AP rank": str(now.get(t["abbreviation"], "NR"))}), "Team": t["displayName"], "Games": len(g), "Wins": int((g["for"] > g["against"]).sum()),
      "Scored": round(g["for"].mean(), 1), "Allowed": round(g["against"].mean(), 1),
      "Last 5 scored": round(g["for"].tail(5).mean(), 1), "Last 5 allowed": round(g["against"].tail(5).mean(), 1)}
     for t, g in ((away, away_games), (home, home_games))]), hide_index=True, width="stretch")
@@ -192,7 +200,7 @@ st.subheader("Box scores this season")
 for tab, team, played in zip(st.tabs([away["abbreviation"], home["abbreviation"]]), (away, home),
                              (away_games, home_games)):
     with tab:
-        box_scores(path, f"{event['id']}_{team['abbreviation']}", played)
+        box_scores(path, f"{event['id']}_{team['abbreviation']}", played, now)
 
 if min(len(home_games), len(away_games)) < 5:
     st.info("At least five finished games per team are needed for picks.")
