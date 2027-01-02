@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from extras import nba_context
+from lineups import show_lineups
 from line_check import basketball_day, games_view, popular_bets, line_checker, price_board, without_teammates
 
 TODAY = datetime.now(ZoneInfo("America/New_York")).date()
@@ -716,6 +717,7 @@ def player_page(box, pid):
     with tabs[0]:
         matchup_summary(box, pid, opp, pos, team)
         nba_context(box, pid, team, opp, SEASON)
+        show_lineups("basketball/nba", [team, opp])
         st.caption(f"What {opp} allows to position {pos} per game. 1 = easiest, 30 = toughest.")
         if opp in rank.index:
             for col, (key, label) in zip(st.columns(4), [("FPTS", "Fantasy pts"), ("points", "Points"),

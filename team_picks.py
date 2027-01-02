@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from college import poll
+from lineups import show_lineups
 from line_check import basketball_day
 
 BASE = "https://site.api.espn.com/apis/site/v2/sports"
@@ -221,6 +222,8 @@ if len(home_games) and len(away_games):
                      hide_index=True, width="stretch")
     else:
         st.write("None yet.")
+
+show_lineups(path, [away["abbreviation"], home["abbreviation"]])
 
 st.subheader("News that could affect this game")
 for tab, team in zip(st.tabs([away["displayName"], home["displayName"]]), (away, home)):

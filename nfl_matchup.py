@@ -16,6 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from extras import nfl_context
+from lineups import show_lineups
 from line_check import games_view, popular_bets, line_checker, price_board, without_teammates
 
 os.environ["NFLREADPY_CACHE"] = "off"
@@ -753,6 +754,7 @@ def main():
         matchup_summary(stats, plays, roster, player, group, opp,
                         None if games.empty else int(games["week"].min()))
         nfl_context(games, plays, pid, team, SEASON)
+        show_lineups("football/nfl", [team, opp])
         difficulty(stats, plays, group, opp)
     with tabs[1]:
         since = st.slider("Player stats from season", HISTORY_START, SEASON, HISTORY_START, key=f"since_{pid}")
