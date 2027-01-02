@@ -38,8 +38,8 @@ def results(path, team_id, season):
             mine = sides.pop(str(team_id))
             other = next(iter(sides.values()))
             games.append((float(mine["score"]["value"]), float(other["score"]["value"]), event["date"][:10],
-                          other["team"].get("abbreviation", "?"), mine["homeAway"]))
-    table = pd.DataFrame(games, columns=["for", "against", "date", "opponent", "site"])
+                          other["team"].get("abbreviation", "?"), mine["homeAway"], event["id"]))
+    table = pd.DataFrame(games, columns=["for", "against", "date", "opponent", "site", "id"])
     return table.sort_values("date", ignore_index=True)
 
 
@@ -64,6 +64,44 @@ def profile(games, game_day):
             "Last 5 margin": f"{margin.tail(5).mean():+.1f}",
             "Games decided by 7 or fewer": record(games[margin.abs() <= 7]),
             "Days since last game": str((game_day - pd.Timestamp(games["date"].iloc[-1])).days)}
+
+
+def box_scores(path, abbr, games):
+    """Every game with its score, plus the full box score for whichever one is chosen."""
+    table = games.iloc[::-1]
+    if table.empty:
+        st.write("No finished games.")
+        return
+    st.dataframe(pd.DataFrame({
+        "Date": table["date"], "Opponent": table["opponent"], "Site": table["site"],
+        "Result": ["W" if f > a else "L" if f < a else "T" for f, a in zip(table["for"], table["against"])],
+        "Score": [f"{f:.0f}-{a:.0f}" for f, a in zip(table["for"], table["against"])]}),
+        hide_index=True, width="stretch")
+    labels = {g.id: f"{g.date} vs {g.opponent}" for g in table.itertuples()}
+    chosen = st.selectbox("Open a box score", list(labels), format_func=labels.get, key=f"box_{abbr}")
+    try:
+        box = get(f"{BASE}/{path}/summary?event={chosen}")["boxscore"]
+    except Exception as error:
+        st.warning(f"Box score unavailable: {error}")
+        return
+
+    columns = {}
+    for side in box.get("teams", []):
+        columns[side["team"]["abbreviation"]] = {
+            x.get("label") or x.get("name"): x.get("displayValue") for x in side.get("statistics", [])}
+    if columns:
+        st.write("**Team totals**")
+        st.dataframe(pd.DataFrame(columns), width="stretch")
+    for side in box.get("players", []):
+        st.write(f"**{side['team']['abbreviation']} players**")
+        for group in side["statistics"]:
+            names = group.get("labels") or group.get("names") or []
+            rows = [{"Player": a["athlete"]["displayName"], **dict(zip(names, a["stats"]))}
+                    for a in group.get("athletes", []) if a.get("stats")]
+            if rows:
+                if group.get("name"):
+                    st.caption(group["name"].title())
+                st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
 def project(home, away, advantage):
@@ -149,6 +187,12 @@ if len(home_games) and len(away_games):
                      hide_index=True, width="stretch")
     else:
         st.write("None yet.")
+
+st.subheader("Box scores this season")
+for tab, team, played in zip(st.tabs([away["abbreviation"], home["abbreviation"]]), (away, home),
+                             (away_games, home_games)):
+    with tab:
+        box_scores(path, f"{event['id']}_{team['abbreviation']}", played)
 
 if min(len(home_games), len(away_games)) < 5:
     st.info("At least five finished games per team are needed for picks.")
