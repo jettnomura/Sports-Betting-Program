@@ -1,7 +1,11 @@
 """Team picks: spread, total and winner leans from season scoring. Source: ESPN's unofficial feed."""
 import json
+import re
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import pandas as pd
 import streamlit as st
@@ -67,6 +71,24 @@ def profile(games, game_day):
             "Last 5 margin": f"{margin.tail(5).mean():+.1f}",
             "Games decided by 7 or fewer": record(games[margin.abs() <= 7]),
             "Days since last game": str((game_day - pd.Timestamp(games["date"].iloc[-1])).days)}
+
+
+IMPORTANT = re.compile(r"injur|\bout\b|doubtful|questionable|suspend|suspension|ruled|sidelined|surgery|"
+                       r"bench|starter|starting|will start|\brest|return|opt[s -]?out|transfer|coach|fired|"
+                       r"illness|weather|postpone", re.IGNORECASE)
+
+
+@st.cache_data(ttl=1800, show_spinner="Checking team news...")
+def team_news(team, league):
+    """Headlines from the past 4 days as (important, date, title, link), important and newest first."""
+    query = urllib.parse.quote(f'"{team}" {league} when:4d')
+    request = urllib.request.Request(f"https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en",
+                                     headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        items = ET.fromstring(response.read()).findall("./channel/item")
+    news = [(bool(IMPORTANT.search(i.findtext("title"))), parsedate_to_datetime(i.findtext("pubDate")),
+             i.findtext("title"), i.findtext("link")) for i in items]
+    return sorted(news, reverse=True)[:8]
 
 
 def box_scores(path, abbr, games, now):
@@ -195,6 +217,22 @@ if len(home_games) and len(away_games):
                      hide_index=True, width="stretch")
     else:
         st.write("None yet.")
+
+st.subheader("News that could affect this game")
+for tab, team in zip(st.tabs([away["displayName"], home["displayName"]]), (away, home)):
+    with tab:
+        try:
+            news = team_news(team["displayName"], sport.lower())
+        except Exception as error:
+            st.warning(f"News could not be loaded: {error}")
+            continue
+        if not news:
+            st.write("No recent headlines found.")
+        for important, when, title, link in news:
+            safe = title.replace("[", "(").replace("]", ")").replace("$", "\\$")
+            st.markdown(f"- {'⚠️ ' if important else ''}[{safe}]({link}) ({when:%b %d})")
+st.caption("⚠️ marks headlines mentioning injuries, lineups, coaching or similar. It is a keyword match, "
+           "so open the story to check. News does not change the projection or leans.")
 
 st.subheader("Box scores this season")
 for tab, team, played in zip(st.tabs([away["abbreviation"], home["abbreviation"]]), (away, home),
